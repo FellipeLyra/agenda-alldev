@@ -1,0 +1,51 @@
+name: Gerar instalador Windows
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/instalador-windows.yml]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Tag de uma versão já publicada
+        required: true
+        default: v1.0.0
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    env:
+      TAG: ${{ inputs.release_tag || 'v1.0.0' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || 'v1.0.0' }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.13.0
+          architecture: x64
+      - name: Executar os testes
+        shell: pwsh
+        run: npm test
+      - name: Gerar e conferir o executável
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $license = Join-Path $env:RUNNER_TEMP 'NODE-LICENSE.txt'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/nodejs/node/v26.13.0/LICENSE' -OutFile $license
+          $installer = Join-Path $env:RUNNER_TEMP 'Agenda-Alldev-Instalador-x64.exe'
+          & ./installer/Build-Windows.ps1 -NodeLicense $license -BuildDirectory (Join-Path $env:RUNNER_TEMP 'agenda-build') -OutputFile $installer
+          $check = Join-Path $env:RUNNER_TEMP 'agenda-extraido'
+          $process = Start-Process -FilePath $installer -ArgumentList ('/unpack "' + $check + '"') -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Não foi possível extrair o instalador.' }
+          & (Join-Path $check 'runtime/node.exe') --check (Join-Path $check 'server.mjs')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Anexar o instalador à versão
+        shell: pwsh
+        run: gh release upload "$env:TAG" "$env:RUNNER_TEMP/Agenda-Alldev-Instalador-x64.exe" --repo "$env:GITHUB_REPOSITORY"
