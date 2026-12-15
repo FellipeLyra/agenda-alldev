@@ -425,8 +425,8 @@ const loop = setInterval(() => {
   if (config.autoBackup !== false && sys('lastBackup') !== now().slice(0,10)) makeBackup().catch(error => console.error('Backup:',error.message));
 },30000);
 loop.unref();
-const mime = { html:'text/html; charset=utf-8', css:'text/css; charset=utf-8', js:'text/javascript; charset=utf-8', svg:'image/svg+xml', webmanifest:'application/manifest+json' };
-const assets = new Set(['index.html','style.css','app.js','calendar-core.js','icons.js','logo.svg','sw.js','manifest.webmanifest','app-icon.svg']);
+const mime = { html:'text/html; charset=utf-8', css:'text/css; charset=utf-8', js:'text/javascript; charset=utf-8', svg:'image/svg+xml', png:'image/png', webmanifest:'application/manifest+json' };
+const assets = new Set(['index.html','style.css','app.js','calendar-core.js','icons.js','logo.svg','logo-branca.png','sw.js','manifest.webmanifest','app-icon.svg']);
 const loopback = (ip) => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
 function out(res,body,status=200) { res.writeHead(status,{ 'Content-Type':'application/json; charset=utf-8' }); res.end(json(body)); }
 async function body(req) {

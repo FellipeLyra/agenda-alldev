@@ -209,7 +209,7 @@ function navigation() {
   const u=state.me;
   const badges=currentPending().length;
   return '<aside class="sidebar '+(sidebarOpen?'expanded':'')+'"><button class="brand" data-action="nav" data-id="agenda" aria-label="Agenda Alldev">'+
-    '<span class="brand-icon">'+icon('calendar',27)+'</span><span><small>Agenda</small><img alt="Alldev" src="/logo.svg"></span></button>'+
+    '<span class="brand-icon">'+icon('calendar',27)+'</span><span><small>Agenda</small><img alt="Alldev" src="/logo-branca.png"></span></button>'+
     '<nav aria-label="Menu principal">'+pages.map(([id,label,i])=>'<button class="nav-link '+(page===id?'active':'')+'" type="button" data-action="nav"'+idAttr(id)+(page===id?' aria-current="page"':'')+'>'+icon(i,21)+'<span>'+label+'</span>'+(id==='inbox'&&badges?'<b>'+badges+'</b>':'')+'</button>').join('')+'</nav>'+
     '<div class="sidebar-bottom"><button class="profile" data-action="nav" data-id="settings"><span class="avatar">'+esc(initials(u.name))+'</span><span><strong>'+esc(u.name)+'</strong><small>'+(u.role==='admin'?'Administrador':'Colaborador')+'</small></span>'+icon('down',16)+'</button>'+
     '<button class="network" id="network" data-action="sync"></button><label class="presence"><span class="presence-dot" data-status="'+esc(state.settings.presence)+'"></span><select data-change="presence" aria-label="Disponibilidade">'+options(['Disponível','Ocupado','Ausente'],state.settings.presence)+'</select>'+icon('down',16)+'</label></div></aside>';
@@ -383,7 +383,7 @@ function tick() {
 }
 function setupView() {
   const setup=loginView==='setup';
-  return '<main class="auth"><section class="auth-intro"><img src="/logo.svg" alt="Alldev"><div><span class="auth-icon">'+icon('calendar',36)+'</span><h1>Agenda Alldev</h1><p>Atendimentos, reuniões e compromissos da equipe em uma agenda local.</p></div><span class="auth-connection">'+icon('network',17)+' Rede interna</span></section>'+
+  return '<main class="auth"><section class="auth-intro"><img src="/logo-branca.png" alt="Alldev"><div><span class="auth-icon">'+icon('calendar',36)+'</span><h1>Agenda Alldev</h1><p>Atendimentos, reuniões e compromissos da equipe em uma agenda local.</p></div><span class="auth-connection">'+icon('network',17)+' Rede interna</span></section>'+
     '<section class="auth-card"><h2>'+(setup?'Configurar servidor':loginView==='connect'?'Conectar ao servidor':'Entrar na sua agenda')+'</h2>'+
     '<p>'+(setup?'Crie a primeira conta de administrador neste computador.':loginView==='connect'?'Informe o endereço recebido do administrador.':'Use sua conta de colaborador para continuar.')+'</p>'+
     '<form id="auth-form" data-form="'+(setup?'setup':loginView==='connect'?'connect':'login')+'">'+
