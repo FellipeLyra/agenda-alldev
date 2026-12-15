@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,8 +14,8 @@ const pass='Agendamento teste local 27';
 const getId=randomUUID;
 const at=(time)=>'2030-01-08T'+time;
 const shape=(title,start='09:00',finish='10:00')=>({ id:getId(),title,start:at(start),end:at(finish),category:'service',status:'Agendado' });
-async function launch(dir,port='0') {
-  const instance=spawn(process.execPath,['server.mjs'],{ cwd:root,env:{ ...process.env,ALLDEV_DATA:dir,ALLDEV_HOST:'127.0.0.1',ALLDEV_PORT:String(port) },stdio:['ignore','pipe','pipe'] });
+async function launch(dir,port='0',localControl=false) {
+  const instance=spawn(process.execPath,['server.mjs'],{ cwd:root,env:{ ...process.env,ALLDEV_DATA:dir,ALLDEV_HOST:'127.0.0.1',ALLDEV_PORT:String(port),ALLDEV_LOCAL_CONTROL:localControl?'1':'0' },stdio:['ignore','pipe','pipe'] });
   let stderr='';
   instance.stderr.on('data',data=>stderr+=data);
   const origin=await new Promise((resolve,reject)=>{
@@ -192,5 +192,17 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     const saved=new DatabaseSync(join(dir,'agenda.sqlite'),{readOnly:true});
     try { assert.ok(saved.prepare('SELECT 1 FROM appointments WHERE id=?').get(prepared.id)); }
     finally { saved.close(); }
+  });
+
+  await t.test('o instalador pode solicitar o encerramento pela instalação local',async()=>{
+    server=await launch(dir,'0',true);
+    const metadata=join(dir,'server-control.json');
+    const control=JSON.parse(readFileSync(metadata,'utf8'));
+    assert.match(control.token,/^[0-9a-f-]{36}$/);
+    const signal=join(dir,'stop-'+control.token+'.request');
+    writeFileSync(signal,'');
+    assert.deepEqual(await server.exited,[0,null]);
+    assert.equal(existsSync(metadata),false);
+    assert.equal(existsSync(signal),false);
   });
 });

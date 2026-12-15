@@ -1,13 +1,17 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Management;
 using System.Net;
 using System.Net.Security;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
@@ -33,21 +37,160 @@ internal static class WindowsInstaller
     {
         Directory.CreateDirectory(root);
         string prefix = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var installed = new List<KeyValuePair<string,string>>();
         using (var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("agenda.zip"))
         using (var archive = new ZipArchive(payload, ZipArchiveMode.Read))
         {
-            foreach (var entry in archive.Entries)
+            try
             {
-                string path = Path.GetFullPath(Path.Combine(root, entry.FullName));
-                if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Caminho inválido no instalador.");
-                if (entry.Name.Length == 0) Directory.CreateDirectory(path);
-                else
+                foreach (var entry in archive.Entries)
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(path));
-                    entry.ExtractToFile(path, true);
+                    string path = Path.GetFullPath(Path.Combine(root, entry.FullName));
+                    if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Caminho inválido no instalador.");
+                    if (entry.Name.Length == 0) Directory.CreateDirectory(path);
+                    else
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(path));
+                        InstallFile(entry,path,installed);
+                    }
                 }
             }
+            catch
+            {
+                for (int index = installed.Count-1; index >= 0; index--)
+                {
+                    var change = installed[index];
+                    if (change.Value == null) File.Delete(change.Key);
+                    else File.Replace(change.Value,change.Key,null);
+                }
+                throw;
+            }
+        }
+        foreach (var change in installed)
+            if (change.Value != null) File.Delete(change.Value);
+    }
+
+    private static void InstallFile(ZipArchiveEntry entry, string path, List<KeyValuePair<string,string>> installed)
+    {
+        if (File.Exists(path) && new FileInfo(path).Length == entry.Length)
+        {
+            using (var hash = SHA256.Create())
+            using (var existing = File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite | FileShare.Delete))
+            using (var incoming = entry.Open())
+            {
+                if (hash.ComputeHash(existing).SequenceEqual(hash.ComputeHash(incoming))) return;
+            }
+        }
+
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            entry.ExtractToFile(temporary);
+            string original = null;
+            if (File.Exists(path))
+            {
+                original = temporary + ".previous";
+                File.Replace(temporary,path,original);
+            }
+            else File.Move(temporary,path);
+            installed.Add(new KeyValuePair<string,string>(path,original));
+        }
+        catch (IOException error)
+        {
+            throw new IOException("Não foi possível atualizar " + entry.Name +
+                ". Se a Agenda estiver em execução, use Configurações → Servidor e backup → Encerrar servidor e tente novamente.",error);
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+    }
+
+    private sealed class LocalControl
+    {
+        public LocalControl() { }
+        public int pid { get; set; }
+        public string token { get; set; }
+    }
+
+    private static bool StopInstalledServer(string root)
+    {
+        string runtime = Path.Combine(root,"runtime","node.exe");
+        if (!File.Exists(runtime)) return false;
+        string data = Environment.GetEnvironmentVariable("ALLDEV_DATA");
+        if (String.IsNullOrWhiteSpace(data)) data = Path.Combine(root,"dados");
+        data = Path.GetFullPath(Path.Combine(root,data));
+        string metadata = Path.Combine(data,"server-control.json");
+        LocalControl control = null;
+        if (File.Exists(metadata))
+        {
+            try { control = new JavaScriptSerializer().Deserialize<LocalControl>(File.ReadAllText(metadata)); }
+            catch (ArgumentException) { }
+            catch (IOException) { }
+            catch (InvalidOperationException) { }
+        }
+        bool backedUp = false;
+        bool stopped = false;
+        using (var search = new ManagementObjectSearcher("SELECT ProcessId, ExecutablePath, CommandLine FROM Win32_Process WHERE Name = 'node.exe'"))
+        using (var found = search.Get())
+        {
+            foreach (ManagementObject item in found)
+            using (item)
+            {
+                if (!String.Equals(item["ExecutablePath"] as string,runtime,StringComparison.OrdinalIgnoreCase)) continue;
+                var argument = Regex.Match(item["CommandLine"] as string ?? "",@"^\s*(?:""[^""]+""|\S+)\s+(""[^""]+""|\S+)");
+                if (!argument.Success) continue;
+                string script = argument.Groups[1].Value.Trim('"');
+                if (!String.Equals(script,"server.mjs",StringComparison.OrdinalIgnoreCase) &&
+                    !String.Equals(script,Path.Combine(root,"server.mjs"),StringComparison.OrdinalIgnoreCase)) continue;
+                Process running;
+                try { running = Process.GetProcessById(Convert.ToInt32(item["ProcessId"])); }
+                catch (ArgumentException) { continue; }
+                using (running)
+                {
+                    if (running.HasExited) continue;
+                    Guid token;
+                    if (control != null && control.pid == running.Id && File.GetLastWriteTimeUtc(metadata) >= running.StartTime.ToUniversalTime() &&
+                        Guid.TryParseExact(control.token,"D",out token))
+                    {
+                        File.WriteAllText(Path.Combine(data,"stop-"+token.ToString("D")+".request"),"");
+                    }
+                    else
+                    {
+                        if (!backedUp) { BackUpBeforeUpgrade(runtime,data); backedUp = true; }
+                        if (!running.HasExited) running.Kill();
+                    }
+                    if (!running.WaitForExit(30000))
+                        throw new IOException("A Agenda ainda está finalizando uma operação. Aguarde alguns instantes e tente novamente.");
+                    stopped = true;
+                }
+            }
+        }
+        return stopped;
+    }
+
+    private static void BackUpBeforeUpgrade(string runtime,string data)
+    {
+        string database = Path.Combine(data,"agenda.sqlite");
+        if (!File.Exists(database)) return;
+        string folder = Path.Combine(data,"backups");
+        Directory.CreateDirectory(folder);
+        var start = new ProcessStartInfo(runtime,"--input-type=commonjs -e \"const s=require('node:sqlite'); const d=new s.DatabaseSync(process.env.AGENDA_INSTALL_DB,{readOnly:true}); s.backup(d,process.env.AGENDA_INSTALL_BACKUP).finally(()=>d.close()).catch(e=>{console.error(e.message);process.exitCode=1})\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        start.EnvironmentVariables["AGENDA_INSTALL_DB"] = database;
+        start.EnvironmentVariables["AGENDA_INSTALL_BACKUP"] = Path.Combine(folder,"antes-da-atualizacao-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,6)+".sqlite");
+        using (var backup = Process.Start(start))
+        {
+            if (!backup.WaitForExit(60000))
+            {
+                backup.Kill();
+                throw new IOException("A cópia de segurança ainda não terminou. A Agenda continua aberta.");
+            }
+            if (backup.ExitCode != 0) throw new IOException("Não foi possível copiar o banco. A Agenda continua aberta.");
         }
     }
 
@@ -148,7 +291,8 @@ internal static class WindowsInstaller
             url.Text = "https://";
             var test = new Button { Text = "Testar", Location = new Point(423,156), Width = 65, Enabled = false };
             var inviteButton = new Button { Text = "Abrir convite", Location = new Point(324,156), Width = 95, Enabled = false };
-            startup = new CheckBox { Text = "Iniciar servidor ao entrar no Windows", AutoSize = true, Location = new Point(28,194) };
+            string startupLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),Product+" - Servidor.lnk");
+            startup = new CheckBox { Text = "Iniciar servidor ao entrar no Windows", AutoSize = true, Location = new Point(28,194), Checked = File.Exists(startupLink) };
             share = new CheckBox { Text = "Configurar a rede cabeada agora", AutoSize = true, Location = new Point(28,222) };
             var help = new Label { AutoSize = false, Size = new Size(470,38), Location = new Point(28,252),
                 Text = "Marque a opção de rede para gerar o convite para os outros computadores. A primeira conta é criada no navegador." };
@@ -248,9 +392,18 @@ internal static class WindowsInstaller
                 {
                     if (!Environment.Is64BitOperatingSystem)
                         throw new InvalidOperationException("O runtime incluído requer Windows de 64 bits.");
-                    await System.Threading.Tasks.Task.Run(() => Extract(App));
                     string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
                     string cmd = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Path.Combine(App, "Start-Agenda.ps1") + "\"";
+                    await System.Threading.Tasks.Task.Run(() =>
+                    {
+                        bool wasRunning = StopInstalledServer(App);
+                        try { Extract(App); }
+                        catch
+                        {
+                            if (wasRunning) Process.Start(new ProcessStartInfo(shell,cmd+" -SemNavegador") { WindowStyle = ProcessWindowStyle.Hidden });
+                            throw;
+                        }
+                    });
                     Shortcut(Path.Combine(desktop,link),shell,cmd);
                     Shortcut(Path.Combine(programs,link),shell,cmd);
                     string network = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Path.Combine(App, "installer", "Compartilhar-Agenda.ps1") + "\"";
@@ -284,7 +437,11 @@ internal static class WindowsInstaller
                     MessageBoxButtons.OK,MessageBoxIcon.Information);
                 Close();
             }
-            catch (Exception error) { status.Text = error.Message; }
+            catch (Exception error)
+            {
+                status.Text = "Não foi possível concluir. Confira a mensagem e tente novamente.";
+                MessageBox.Show(this,error.Message,Product,MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            }
             finally {
                 if (!IsDisposed)
                 {

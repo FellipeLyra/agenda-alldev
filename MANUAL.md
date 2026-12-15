@@ -42,4 +42,4 @@ No computador servidor, abra a Agenda pelo atalho **Agenda Alldev - Servidor** e
 
 ## Conectar outro computador da rede cabeada
 
-No computador servidor, encerre a Agenda e abra o atalho **Agenda Alldev - Compartilhar na rede**. Envie o convite gerado ao colega junto com o instalador. No computador do colega, abra o instalador, selecione **Conectar a um servidor existente → Abrir convite** e clique em **Conectar**. Entre no navegador com a conta de colaborador criada pelo administrador.
+No computador servidor, abra o atalho **Agenda Alldev - Compartilhar na rede**. O assistente reinicia a Agenda durante a primeira configuração. Envie o convite gerado ao colega junto com o instalador. No computador do colega, abra o instalador, selecione **Conectar a um servidor existente → Abrir convite** e clique em **Conectar**. Entre no navegador com a conta de colaborador criada pelo administrador.

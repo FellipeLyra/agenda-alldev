@@ -7,8 +7,26 @@ $Certificado = Join-Path $Dados 'agenda-publico.cer'
 $Porta = 41777
 $Desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
 $Convite = Join-Path $Desktop 'Convite-Agenda-Alldev.agenda-alldev'
+$ParouServidor = $false
 function Avisar([string]$Mensagem) {
     [System.Windows.Forms.MessageBox]::Show($Mensagem,'Agenda Alldev') | Out-Null
+}
+function Encerrar-ServidorAtivo {
+    $Portas = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    if (!($Portas.Port -contains $Porta)) { return }
+    $Controle = Join-Path $Dados 'server-control.json'
+    $Instrucao = 'A porta da Agenda ja esta em uso. Se a Agenda estiver aberta, use Configuracoes > Servidor e backup > Encerrar servidor e reabra este assistente.'
+    if (!(Test-Path -LiteralPath $Controle)) { throw $Instrucao }
+    $Registro = Get-Content -LiteralPath $Controle -Raw | ConvertFrom-Json
+    $Token = [string]$Registro.token
+    if ($Token -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or !$Registro.pid) { throw $Instrucao }
+    $Agenda = Get-Process -Id $Registro.pid -ErrorAction SilentlyContinue
+    $Runtime = Join-Path $Pasta 'runtime\node.exe'
+    if (!$Agenda -or $Agenda.Path -ne $Runtime) { throw $Instrucao }
+    $Sinal = Join-Path $Dados "stop-$Token.request"
+    New-Item -ItemType File -Path $Sinal -Force | Out-Null
+    if (!$Agenda.WaitForExit(30000)) { throw 'A Agenda ainda esta finalizando uma operacao. Tente compartilhar novamente em alguns instantes.' }
+    return $true
 }
 $Mutex = New-Object System.Threading.Mutex -ArgumentList $false,'Local\AgendaAlldev-Compartilhar'
 if (!$Mutex.WaitOne(0)) {
@@ -24,11 +42,6 @@ try {
         }
         $IPv4 = [string]$Atual.networkAddress
     } else {
-        $EmUso = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $Porta
-        if ($EmUso) {
-            Avisar "Abra a Agenda e use Configuracoes > Servidor e backup > Encerrar servidor. Depois abra Compartilhar na rede novamente."
-            return
-        }
         $Candidatos = @(foreach ($Adaptador in (Get-NetAdapter -Physical | Where-Object { $_.MediaType -eq '802.3' -and $_.Status -eq 'Up' })) {
             Get-NetIPAddress -InterfaceIndex $Adaptador.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
                 $_.AddressState -eq 'Preferred' -and $_.IPAddress -match '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)'
@@ -62,13 +75,14 @@ try {
             throw 'O Windows classificou esta Ethernet como rede publica. Em Configuracoes > Rede e Internet > Ethernet, selecione o perfil Privado se for a rede confiavel da empresa. Depois reabra este assistente.'
         }
         $IPv4 = $Alvo.IPAddress
-        $Aceite = [System.Windows.Forms.MessageBox]::Show("Compartilhar a Agenda somente na Ethernet $($Alvo.InterfaceAlias) ($IPv4)? O Windows pedira permissao para liberar a porta local e confiar no certificado da Agenda.",'Agenda Alldev','OKCancel','Question')
+        $Aceite = [System.Windows.Forms.MessageBox]::Show("Compartilhar a Agenda somente na Ethernet $($Alvo.InterfaceAlias) ($IPv4)? A Agenda sera reiniciada. O Windows pedira permissao para liberar a porta local e confiar no certificado.",'Agenda Alldev','OKCancel','Question')
         if ($Aceite -ne 'OK') { return }
         $PowerShell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $Firewall = Join-Path $PSScriptRoot 'Liberar-Ethernet.ps1'
         $Entrada = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Firewall + '" -IPv4 ' + $IPv4
         $Processo = Start-Process -FilePath $PowerShell -ArgumentList $Entrada -Verb RunAs -PassThru -Wait
         if ($Processo.ExitCode -ne 0) { throw 'O Windows nao liberou a porta da Agenda.' }
+        $ParouServidor = Encerrar-ServidorAtivo
         & (Join-Path $PSScriptRoot 'Configurar-Rede.ps1') -NomeServidor $env:COMPUTERNAME -EnderecoIP $IPv4 -Porta $Porta -RedeGuiada
     }
     $Atual = Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json
@@ -102,7 +116,12 @@ try {
     Avisar "A Agenda esta na rede em $Endereco. O convite foi salvo na Area de Trabalho. Envie o convite e o instalador ao colega. Ele escolhe Conectar e Abrir convite."
     Start-Process "https://localhost:$Porta"
 } catch {
-    Avisar $_.Exception.Message
+    $Mensagem = $_.Exception.Message
+    if ($ParouServidor -and !(Test-Path -LiteralPath $Config)) {
+        try { & (Join-Path $Pasta 'Start-Agenda.ps1') -SemNavegador }
+        catch { $Mensagem += " Nao foi possivel reiniciar a Agenda: $($_.Exception.Message)" }
+    }
+    Avisar $Mensagem
 } finally {
     $Mutex.ReleaseMutex()
     $Mutex.Dispose()

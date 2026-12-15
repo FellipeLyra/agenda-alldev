@@ -6,13 +6,13 @@ Agenda interna em português para atendimentos, reuniões, compromissos e contin
 
 | Recurso | Link |
 | --- | --- |
-| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.1.0/Agenda-Alldev-Instalador-x64.exe) |
+| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.1.1/Agenda-Alldev-Instalador-x64.exe) |
 | Manual de uso | [Abrir o manual](MANUAL.md) |
 | Instalação no Windows | [Ver instruções](#instalar-no-windows) |
 | Rede cabeada em poucos cliques | [Configurar HTTPS e acesso da equipe](#habilitar-acesso-pela-rede-local) |
 | Backup e recuperação | [Configurar backup e restaurar dados](#backup-e-recuperação) |
-| Código-fonte | [Baixar ZIP da versão 1.1.0](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.1.0.zip) |
-| Versão 1.1.0 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.1.0) |
+| Código-fonte | [Baixar ZIP da versão 1.1.1](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.1.1.zip) |
+| Versão 1.1.1 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.1.1) |
 
 ## Instalar no Windows
 
@@ -22,13 +22,13 @@ Agenda interna em português para atendimentos, reuniões, compromissos e contin
 4. Em **Configurações → Colaboradores**, crie as contas da equipe. A primeira execução começa com uma agenda vazia.
 5. Para acessar por outros computadores, configure HTTPS conforme a seção seguinte. Nos clientes, abra o endereço fornecido pelo administrador ou use o modo **Conectar a um servidor existente** do instalador para criar um atalho.
 
-A instalação por usuário fica em **%LOCALAPPDATA%\Agenda Alldev**. O subdiretório **dados** contém o SQLite. **servidor.log** e **servidor-erros.log** ficam na pasta da aplicação. Para instalar uma atualização, encerre o processo do servidor, faça um backup e execute o novo instalador. Ele atualiza os arquivos de aplicação e preserva **dados**. Para remover atalhos e arquivos, encerre o servidor, preserve um backup dos dados e remova a pasta e os atalhos criados.
+A instalação por usuário fica em **%LOCALAPPDATA%\Agenda Alldev**. O subdiretório **dados** contém o SQLite. **servidor.log** e **servidor-erros.log** ficam na pasta da aplicação. Para instalar uma atualização, execute o novo instalador no modo servidor. Ele encerra a instância instalada, substitui os arquivos do programa e inicia a nova versão. O diretório **dados** é preservado. Ao atualizar uma versão antiga, o instalador faz uma cópia do banco antes de encerrar o processo. A equipe fica offline durante a reinstalação. Para remover atalhos e arquivos, encerre o servidor, preserve um backup dos dados e remova a pasta e os atalhos criados.
 
 ### Habilitar acesso pela rede local
 
 #### Usar um convite na rede cabeada
 
-1. **No servidor**, marque **Configurar a rede cabeada agora** ao instalar. Se a Agenda já estiver instalada e rodando, encerre-a em **Configurações → Servidor e backup → Encerrar servidor** e abra **Agenda Alldev - Compartilhar na rede** na Área de Trabalho.
+1. **No servidor**, marque **Configurar a rede cabeada agora** ao instalar. Se a Agenda já estiver instalada, abra **Agenda Alldev - Compartilhar na rede** na Área de Trabalho. O assistente reinicia o servidor quando a rede precisa ser habilitada.
 2. Confirme a Ethernet indicada pelo assistente e aprove as solicitações do Windows para a porta e o certificado. O assistente inicia a Agenda e grava **Convite-Agenda-Alldev.agenda-alldev** na Área de Trabalho. Envie esse convite e o instalador ao colega. O convite contém o endereço e o certificado público do servidor.
 3. **No outro PC**, execute o instalador, selecione **Conectar a um servidor existente → Abrir convite**, escolha o arquivo e clique em **Conectar**. Confie no certificado se você recebeu o convite diretamente de quem configurou o servidor. O navegador abre a Agenda e o atalho fica disponível para os próximos acessos.
 

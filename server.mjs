@@ -3,7 +3,7 @@ import { createServer as https } from 'node:https';
 import { isIPv4 } from 'node:net';
 import { argon2Sync, createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync, backup } from 'node:sqlite';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isCivilMinute, shiftCivilDay } from './public/calendar-core.js';
@@ -559,6 +559,21 @@ const networkAddress = process.env.ALLDEV_HOST ? undefined : config.networkAddre
 if (networkAddress && (!tls || !isIPv4(networkAddress) || loopback(networkAddress))) throw new Error('A rede cabeada exige um IPv4 próprio e HTTPS.');
 const hosts = networkAddress ? ['127.0.0.1',networkAddress] : [host];
 const servers = hosts.map(() => tls ? https(tls,handle) : http(handle));
+let releaseLocalControl;
+function publishLocalControl() {
+  const token = randomUUID();
+  const metadata = join(dir,'server-control.json');
+  const stopFile = join(dir,'stop-'+token+'.request');
+  watchFile(stopFile,{ interval:400,persistent:false },current => {
+    if (current.isFile()) void shutdown();
+  });
+  writeFileSync(metadata,json({ pid:process.pid, token }),{ mode:0o600 });
+  releaseLocalControl = () => {
+    unwatchFile(stopFile);
+    rmSync(stopFile,{ force:true });
+    if (existsSync(metadata) && parse(readFileSync(metadata,'utf8')).token===token) rmSync(metadata,{ force:true });
+  };
+}
 async function shutdown() {
   if (stopping) return;
   stopping = true;
@@ -570,12 +585,20 @@ async function shutdown() {
   } catch (error) {
     console.error('Encerramento:',error.message);
   } finally {
-    db.close();
+    try { db.close(); }
+    finally {
+      try { releaseLocalControl?.(); }
+      catch (error) { console.error('Controle local:',error.message); }
+    }
   }
 }
 process.on('SIGINT',shutdown);
 process.on('SIGTERM',shutdown);
+let listenersReady=0;
 servers.forEach((server,index) => {
   const address=hosts[index];
-  server.listen(port,address,()=>console.log('Agenda Alldev · '+(tls?'https':'http')+'://'+address+':'+server.address().port));
+  server.listen(port,address,()=>{
+    if (++listenersReady===servers.length && process.env.ALLDEV_LOCAL_CONTROL==='1') publishLocalControl();
+    console.log('Agenda Alldev · '+(tls?'https':'http')+'://'+address+':'+server.address().port);
+  });
 });
