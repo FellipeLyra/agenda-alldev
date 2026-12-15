@@ -1,0 +1,16 @@
+/dados/
+/backups/
+/node_modules/
+/dist/
+/build/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.pfx
+*.key
+*.pem
+*.senha
+*.log
+*.exe
+.env
+.env.*
