@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+
+const root=fileURLToPath(new URL('..',import.meta.url));
+const pass='Agendamento teste local 27';
+const getId=randomUUID;
+const at=(time)=>'2030-01-08T'+time;
+const shape=(title,start='09:00',finish='10:00')=>({ id:getId(),title,start:at(start),end:at(finish),category:'service',status:'Agendado' });
+async function launch(dir,port='0') {
+  const instance=spawn(process.execPath,['server.mjs'],{ cwd:root,env:{ ...process.env,ALLDEV_DATA:dir,ALLDEV_HOST:'127.0.0.1',ALLDEV_PORT:String(port) },stdio:['ignore','pipe','pipe'] });
+  let stderr='';
+  instance.stderr.on('data',data=>stderr+=data);
+  const origin=await new Promise((resolve,reject)=>{
+    instance.stdout.on('data',data=>{const match=String(data).match(/https?:\/\/127\.0\.0\.1:\d+/);if(match)resolve(match[0]);});
+    instance.once('error',reject);
+    instance.once('exit',()=>reject(new Error('Servidor encerrado: '+stderr)));
+  });
+  return { origin, async stop(){ if(instance.exitCode!==null||instance.signalCode!==null)return;instance.kill();await once(instance,'exit'); } };
+}
+function client(origin) {
+  let cookie='';
+  const call=async(path,data)=>{
+    const response=await fetch(origin+'/api/'+path,{ headers:{ ...cookie?{cookie}:{},...data?{'content-type':'application/json'}:{} },...data?{ method:'POST',body:JSON.stringify(data) }:{} });
+    if(response.headers.has('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
+    return { status:response.status, body:await response.json() };
+  };
+  const ok=async(path,data)=>{const r=await call(path,data);assert.equal(r.status,200,JSON.stringify(r.body));return r.body;};
+  return {
+    call,ok,
+    async login(username){await ok('login',{username,password:pass});return (await ok('state')).me;},
+    async action(type,data,id=getId()){return (await ok('operation',{ type,data,id })).result;},
+    operation(type,data,id=getId()){return call('operation',{type,data,id});},
+    async events(signal){return fetch(origin+'/api/events',{headers:{cookie},signal});},
+    async attachment(id){return fetch(origin+'/api/attachment/'+id,{headers:{cookie}});}
+  };
+}
+const appointment=(state,id)=>state.appointments.find(a=>a.id===id);
+
+test('agenda local com duas sessões e persistência', { timeout:60000 },async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'agenda-alldev-test-'));
+  let server=await launch(dir);
+  t.after(async()=>{await server.stop();rmSync(dir,{recursive:true,force:true});});
+  let fellipe=client(server.origin),joao=client(server.origin);
+  let admin,member,transfer,original,invite,prepared,transferBefore,backupPath,attachmentId;
+
+  await t.test('configuração inicial, sessões e permissões',async()=>{
+    assert.equal((await fellipe.call('state')).status,401);
+    await fellipe.ok('setup',{name:'Fellipe',username:'fellipe',password:pass});
+    assert.equal((await fellipe.call('setup',{name:'Duplicado',username:'segunda',password:pass})).status,409);
+    admin=await fellipe.login('fellipe');
+    const id=await fellipe.action('user',{ name:'João',username:'joao',role:'member',password:pass });
+    member=await joao.login('joao');
+    assert.equal(member.id,id);
+    assert.equal((await joao.operation('category',{name:'Admin apenas',color:'#0066ff'})).status,403);
+    assert.equal((await joao.call('backup',{})).status,403);
+  });
+
+  await t.test('separação das agendas, privacidade e conflito',async()=>{
+    const a={ ...shape('Atendimento inicial'),client:'Cliente A',description:'Contexto preservado',files:[{name:'contexto.txt',content:Buffer.from('registro interno').toString('base64')}] };
+    original=await fellipe.action('create',a);
+    const own=await joao.action('create',shape('Agenda do João'));
+    const view=await joao.ok('state');
+    assert.equal(appointment(view,own).owner,member.id);
+    assert.equal(appointment(view,original).restricted,true);
+    assert.equal(appointment(view,original).description,undefined);
+    assert.equal((await joao.call('appointment/'+original)).status,404);
+    assert.equal((await joao.operation('edit',{id:original,version:1,title:'Edição alheia'})).status,403);
+    assert.equal((await fellipe.operation('create',shape('Conflito','09:30','10:30'))).body.overlap,true);
+    const detail=await fellipe.ok('appointment/'+original);
+    attachmentId=detail.files[0].id;
+    assert.equal((await joao.attachment(attachmentId)).status,404);
+    assert.equal(await (await fellipe.attachment(attachmentId)).text(),'registro interno');
+    await fellipe.action('settings',{private:true});
+    assert.equal(appointment(await joao.ok('state'),original).title,'Ocupado');
+    await fellipe.action('settings',{private:false});
+  });
+
+  await t.test('atribuição com aceite e entrega em tempo real',async()=>{
+    const abort=new AbortController();
+    try {
+      const events=await joao.events(abort.signal);
+      const reader=events.body.getReader();
+      assert.match(String(Buffer.from((await reader.read()).value)),/event: ready/);
+      const id=await fellipe.action('send',{ ...shape('Atividade atribuída','11:00','12:00'),kind:'Atribuição',recipient:member.id });
+      assert.match(String(Buffer.from((await reader.read()).value)),/event: change/);
+      const created=await joao.action('reply',{id,answer:'accept'});
+      const a=appointment(await joao.ok('state'),created);
+      assert.equal(a.owner,member.id);
+      assert.equal(appointment(await fellipe.ok('state'),created).writable,false);
+    } finally {abort.abort();}
+  });
+
+  await t.test('transferência aceita com histórico, anexo e mesmo identificador',async()=>{
+    await fellipe.action('edit',{id:original,version:1,status:'Em andamento',log:'Configuração inicial concluída'});
+    transfer=await fellipe.action('send',{appointment:original,version:2,kind:'Transferência',recipient:member.id,done:'Etapa inicial pronta',remaining:'Etapa final',start:at('14:00'),end:at('15:00')});
+    transferBefore=appointment(await fellipe.ok('state'),original);
+    assert.equal(transferBefore.owner,admin.id);
+    assert.equal(transferBefore.status,'Aguardando transferência');
+    assert.equal(await joao.action('reply',{id:transfer,answer:'accept'}),original);
+    const after=appointment(await joao.ok('state'),original);
+    assert.equal(after.owner,member.id);
+    assert.equal(after.client,'Cliente A');
+    assert.equal(after.start,at('14:00'));
+    assert.equal(after.description,'Contexto preservado');
+    const trail=await joao.ok('appointment/'+original);
+    assert.ok(trail.logs.some(l=>l.message.includes('Configuração inicial')));
+    assert.ok(trail.logs.some(l=>l.message.includes('Transferência aceita')));
+    assert.equal(trail.files[0].id,attachmentId);
+    await joao.action('edit',{id:original,version:after.version,status:'Concluído'});
+    assert.ok((await fellipe.ok('state')).notifications.some(n=>n.message.includes('Concluído por João')));
+  });
+
+  await t.test('recusa e proposta de horário mantêm o responsável até a confirmação',async()=>{
+    const id=await fellipe.action('create',shape('Atendimento para recusa','15:00','16:00'));
+    const request=await fellipe.action('send',{appointment:id,version:1,kind:'Transferência',recipient:member.id,remaining:'Revisar',start:at('15:00'),end:at('16:00')});
+    await joao.action('reply',{id:request,answer:'propose',note:'Tenho disponibilidade às 16h',start:at('16:00'),end:at('17:00')});
+    assert.equal(appointment(await fellipe.ok('state'),id).owner,admin.id);
+    await fellipe.action('reply',{id:request,answer:'decline',note:'O cliente precisou manter o horário.'});
+    const a=appointment(await fellipe.ok('state'),id);
+    assert.equal(a.owner,admin.id);
+    assert.equal(a.status,'Agendado');
+    assert.equal(a.start,at('15:00'));
+    await joao.action('requestNote',{id:request,note:'Confirmo a recusa da transferência.'});
+    assert.equal((await joao.call('appointment/'+id)).status,404);
+    assert.equal((await fellipe.ok('state')).requests.find(r=>r.id===request).decisions.at(-1).answer,'note');
+  });
+
+  await t.test('convite confirmado referencia uma reunião compartilhada',async()=>{
+    invite=await fellipe.action('create',{...shape('Reunião conjunta','16:00','17:00'),category:'meeting'});
+    const request=await fellipe.action('send',{appointment:invite,version:1,kind:'Convite',recipient:member.id});
+    assert.equal(await joao.action('reply',{id:request,answer:'accept'}),invite);
+    assert.ok(appointment(await fellipe.ok('state'),invite).participants.includes(member.id));
+    assert.equal(appointment(await joao.ok('state'),invite).writable,false);
+    assert.equal((await joao.operation('edit',{id:invite,version:1,status:'Concluído'})).status,403);
+    await fellipe.action('edit',{id:invite,version:1,start:at('17:00'),end:at('18:00')});
+    assert.ok((await joao.ok('state')).notifications.some(n=>n.message.includes('Compromisso atualizado')));
+  });
+
+  await t.test('gravação idempotente, concorrência e recorrência atômica',async()=>{
+    const op=getId();
+    prepared=shape('Operação vinda do cache','13:00','13:30');
+    assert.equal(await fellipe.action('create',prepared,op),prepared.id);
+    assert.equal(await fellipe.action('create',prepared,op),prepared.id);
+    assert.equal((await fellipe.ok('state')).appointments.filter(x=>x.id===prepared.id).length,1);
+    const updates=await Promise.all(['A','B'].map(title=>fellipe.operation('edit',{id:prepared.id,version:1,title})));
+    assert.deepEqual(updates.map(x=>x.status).sort(),[200,409]);
+    assert.ok(updates.some(x=>x.body.syncConflict));
+    const recurrence={...shape('Ocorrência recorrente','15:30','16:30'),count:3,step:7};
+    assert.equal((await fellipe.operation('recurrence',recurrence)).body.overlap,true);
+    assert.ok(!appointment(await fellipe.ok('state'),recurrence.id));
+    const created=await fellipe.action('recurrence',{...recurrence,confirm:true});
+    assert.equal(created.length,3);
+  });
+
+  await t.test('backup consistente, reinício e restauração com invalidação de sessão',async()=>{
+    backupPath=(await fellipe.ok('backup',{})).path;
+    const snapshot=new DatabaseSync(backupPath,{readOnly:true});
+    assert.equal(snapshot.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+    assert.equal(snapshot.prepare('SELECT name FROM attachments WHERE id=?').get(attachmentId).name,'contexto.txt');
+    snapshot.close();
+    const later=await fellipe.action('create',shape('Criado depois do backup','19:00','20:00'));
+    const port=new URL(server.origin).port;
+    await server.stop();
+    server=await launch(dir,port);
+    assert.ok(appointment(await fellipe.ok('state'),later));
+    await server.stop();
+    execFileSync(process.execPath,['maintenance.mjs','restore',backupPath,'--servidor-parado'],{cwd:root,env:{...process.env,ALLDEV_DATA:dir,ALLDEV_PORT:port}});
+    server=await launch(dir,port);
+    assert.equal((await fellipe.call('state')).status,401);
+    await fellipe.login('fellipe');
+    assert.equal(appointment(await fellipe.ok('state'),later),undefined);
+    assert.ok(appointment(await fellipe.ok('state'),prepared.id));
+  });
+});
