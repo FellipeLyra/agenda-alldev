@@ -1,0 +1,90 @@
+# Agenda Alldev
+
+Agenda interna em português para atendimentos, reuniões, compromissos e continuidade de trabalho. Um único computador executa o servidor e o SQLite. Os colaboradores usam um navegador conectado ao servidor pela rede local. A instalação, o uso e os backups podem ser feitos sem internet.
+
+## Instalar no Windows
+
+1. Abra **Agenda Alldev - Instalador x64.exe** em um computador Windows x64. O instalador usa Windows Forms e inclui o runtime Node.js para o servidor. O executável não tem assinatura de código.
+2. Escolha **Configurar este computador como servidor**. A opção de iniciar com o Windows cria um atalho que executa o servidor ao entrar na conta que instalou a Agenda.
+3. Quando o navegador abrir em http://127.0.0.1:41777, cadastre o primeiro administrador e entre.
+4. Em **Configurações → Colaboradores**, crie as contas da equipe. A primeira execução começa com uma agenda vazia.
+5. Para acessar por outros computadores, configure HTTPS conforme a seção seguinte. Nos clientes, abra o endereço fornecido pelo administrador ou use o modo **Conectar a um servidor existente** do instalador para criar um atalho.
+
+A instalação por usuário fica em **%LOCALAPPDATA%\Agenda Alldev**. O subdiretório **dados** contém o SQLite. **servidor.log** e **servidor-erros.log** ficam na pasta da aplicação. Para instalar uma atualização, encerre o processo do servidor, faça um backup e execute o novo instalador. Ele atualiza os arquivos de aplicação e preserva **dados**. Para remover atalhos e arquivos, encerre o servidor, preserve um backup dos dados e remova a pasta e os atalhos criados.
+
+### Habilitar acesso pela rede local
+
+O servidor só aceita conexões externas ao próprio computador com TLS configurado. Defina um nome de host resolvível na rede ou um endereço reservado no DHCP para que o endereço permaneça estável. A versão atual usa conexão manual por endereço, IP e porta.
+
+1. Encerre a Agenda no servidor. No Gerenciador de Tarefas, identifique o processo **node.exe** da Agenda pela coluna **Linha de comando** ou use o PID mostrado por Get-NetTCPConnection -LocalPort 41777 -State Listen. Em uma execução feita com npm start, use Ctrl+C na janela do servidor.
+2. Se sua empresa já tem uma autoridade certificadora interna, solicite um certificado de servidor com o nome de rede e o SAN correspondente ao endereço usado pelos clientes. Inclua **localhost** no SAN se for usar o atalho padrão do computador servidor. Coloque os arquivos PEM no diretório **dados** e crie **servidor.json** nesse mesmo diretório. Também há suporte a PFX.
+
+    ~~~json
+    {
+      "host": "0.0.0.0",
+      "port": 41777,
+      "timezone": "America/Sao_Paulo",
+      "cert": "certificado.pem",
+      "key": "chave.pem"
+    }
+    ~~~
+
+    Para uma instalação pequena com certificado dedicado, o script abaixo gera um PFX, a configuração e um certificado público. Execute no servidor, na pasta da instalação, ajustando os valores à sua rede.
+
+    ~~~powershell
+    powershell -ExecutionPolicy Bypass -File .\installer\Configurar-Rede.ps1 -NomeServidor "agenda.empresa.local" -EnderecoIP "192.168.1.20"
+    ~~~
+
+3. Em cada computador, inclusive no servidor, confira a impressão digital e confie no certificado público gerado exclusivamente para esse servidor, ou use a autoridade interna já confiável. Distribua apenas **agenda-publico.cer**. Os arquivos **agenda-servidor.pfx**, **agenda-servidor.senha** ou a chave PEM ficam restritos à conta do servidor.
+4. Autorize a porta TCP escolhida no Firewall do Windows somente no perfil de rede privada ou de domínio e no intervalo interno autorizado. Inicie o servidor pelo atalho. Abra **https://agenda.empresa.local:41777** em um cliente. O nome ou IP precisa coincidir com o certificado.
+5. Verifique **Conectado · Rede local** na barra lateral. Em **Configurações**, o endereço corrente e o painel de sincronização permitem verificar a conexão.
+
+Para TLS por PFX, use as chaves **pfx** e **pfxPasswordFile** em vez de **cert** e **key**. Ambos os caminhos são relativos a **dados** ou absolutos. O arquivo de senha do PFX deve conter apenas a senha. Se o certificado for substituído, reinicie o servidor e atualize a confiança dos clientes conforme o procedimento da empresa.
+
+### Offline
+
+Sem internet, a Agenda segue usando a rede local normalmente. Quando o próprio servidor fica indisponível, o navegador pode reabrir o aplicativo pelo cache e permite criar compromissos próprios, editar dados permitidos e adicionar observações à fila local. Para isso, abra e use o aplicativo ao menos uma vez em um navegador compatível usando localhost ou HTTPS confiável. Mantenha o mesmo endereço, navegador e perfil nas próximas visitas. Evite usar modo anônimo ou perfis compartilhados. O cache guarda dados acessíveis da sessão naquele perfil e é limpo ao sair com o servidor disponível.
+
+Quando o servidor volta, as operações sincronizam na ordem local, com identificadores idempotentes. Alterações concorrentes exigem revisão pelo botão de conexão no rodapé. Solicitações compartilhadas, anexos, recorrências e ações administrativas exigem servidor disponível.
+
+### Backup e recuperação
+
+- Em **Configurações → Servidor e backup**, escolha o destino e a retenção. Sem ajuste, o servidor grava em **dados\backups** e mantém 30 dias. A verificação automática diária ocorre enquanto o servidor está em execução. Para antecipar, clique em **Criar backup**.
+- Cada cópia SQLite inclui anexos, usuários, histórico, categorias e configurações registradas no aplicativo. Conserve separadamente **servidor.json** e o material TLS em armazenamento com acesso restrito para recuperar a configuração de rede. O destino pode ser um disco externo ou caminho de rede gravável pela conta que executa o servidor.
+- Para restaurar, encerre o servidor, abra PowerShell na pasta da instalação e execute o comando abaixo com o caminho real do backup. O restaurador verifica a integridade, conserva uma cópia do banco anterior e invalida as sessões restauradas. Após reiniciar, entre novamente.
+
+    ~~~powershell
+    .\runtime\node.exe .\maintenance.mjs restore "D:\Backups\agenda-exemplo.sqlite" --servidor-parado
+    ~~~
+
+- Em **Conta e dados**, exporte os compromissos em CSV ou ICS. Esses formatos servem para consultar ou importar compromissos em outros calendários. A recuperação completa usa o backup SQLite.
+
+## Executar pelo código-fonte
+
+Use Node.js 26 ou superior, sem instalar bibliotecas npm. Na pasta do projeto:
+
+~~~powershell
+npm start
+npm test
+npm run test:browser
+~~~
+
+O teste de navegador usa Playwright e um navegador Chromium, como Edge ou Chrome. Instale Playwright no ambiente de teste ou informe o caminho do pacote existente com **ALLDEV_PLAYWRIGHT**. Se necessário, indique o executável do navegador em **ALLDEV_CHROME**. O servidor e os testes de integração não precisam do Playwright. Os testes trabalham com dados temporários e portas distintas. Para trocar o local de dados e a porta no servidor, use **ALLDEV_DATA** e **ALLDEV_PORT** ou edite **servidor.json**. Para produção na rede, a configuração persistente de HTTPS é necessária.
+
+- **server.mjs** serve a interface e a API REST, autentica com Argon2id e emite eventos de atualização por SSE.
+- **schema.sql** contém a migração v1. SQLite mantém dados, anexos e histórico no computador servidor.
+- **public** contém a interface web instalável e o cache local. O navegador pode oferecer sua própria opção de instalação do aplicativo.
+- **maintenance.mjs** restaura uma cópia SQLite validada com o servidor parado.
+- **installer** contém os scripts do Windows e o código-fonte do instalador.
+- **test** contém os testes de integração e o fluxo de navegador.
+
+Para reconstruir o instalador, use **installer\Build-Windows.ps1** com um diretório de build novo, o caminho do executável de saída e o arquivo LICENSE da distribuição do Node.js que será incluída. Para o runtime deste pacote, consulte a [licença do Node.js 26.13.0](https://github.com/nodejs/node/blob/v26.13.0/LICENSE). Selecione o runtime x64 correspondente. A aplicação usa APIs nativas do navegador e do Node.js, com SSE para atualizações e navegador/PWA como cliente desktop.
+
+## Validação na rede da empresa
+
+Os testes de sessão, transferência, atribuição, convite, conflitos, permissões, persistência e recuperação podem ser reproduzidos em um só computador. A verificação de implantação envolve dois computadores reais.
+
+1. Abra o endereço HTTPS com certificado confiável em dois computadores da mesma LAN. Entre com contas diferentes e confira que as agendas pessoais exibem seus próprios itens.
+2. Envie um atendimento com contexto de A para B. Antes do aceite, veja que ele permanece com A. Após o aceite, confira a mudança nos dois computadores e depois conclua o atendimento em B. A deve receber a notificação.
+3. Desconecte um cliente da LAN, mantenha seu navegador disponível e salve um compromisso próprio. Confira a fila e reconecte. Valide que ele aparece uma vez. Repita com edição concorrente e confira o aviso de revisão.
+4. Teste sem acesso à internet e com a LAN conectada. Valide novamente o acesso e as notificações. Faça um backup e restaure primeiro em uma instalação de teste.
