@@ -1,0 +1,18 @@
+CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, password TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE user_settings (user_id TEXT PRIMARY KEY REFERENCES users(id), data TEXT NOT NULL);
+CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT REFERENCES users(id), expires INTEGER NOT NULL);
+CREATE TABLE categories (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE appointments (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(id), start TEXT NOT NULL, finish TEXT NOT NULL, version INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE INDEX appointment_owner_start ON appointments(owner, start);
+CREATE TABLE appointment_participants (appointment TEXT REFERENCES appointments(id), user_id TEXT REFERENCES users(id), PRIMARY KEY (appointment, user_id));
+CREATE INDEX participant_user ON appointment_participants(user_id);
+CREATE TABLE activity_requests (id TEXT PRIMARY KEY, appointment TEXT REFERENCES appointments(id), sender TEXT REFERENCES users(id), recipient TEXT REFERENCES users(id), status TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX request_inbox ON activity_requests(recipient, status);
+CREATE INDEX request_outbox ON activity_requests(sender, status);
+CREATE TABLE transfers (request TEXT PRIMARY KEY REFERENCES activity_requests(id));
+CREATE TABLE activity_logs (id INTEGER PRIMARY KEY, appointment TEXT REFERENCES appointments(id), actor TEXT REFERENCES users(id), at TEXT NOT NULL, message TEXT NOT NULL);
+CREATE INDEX activity_log_appointment ON activity_logs(appointment, id);
+CREATE TABLE notifications (id INTEGER PRIMARY KEY, user_id TEXT REFERENCES users(id), at TEXT NOT NULL, message TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, dedupe TEXT, UNIQUE (user_id,dedupe));
+CREATE TABLE attachments (id TEXT PRIMARY KEY, appointment TEXT NOT NULL REFERENCES appointments(id), name TEXT NOT NULL, content BLOB NOT NULL);
+CREATE TABLE system_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE operations (actor TEXT REFERENCES users(id), id TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY (actor,id));
