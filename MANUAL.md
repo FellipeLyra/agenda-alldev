@@ -1,0 +1,37 @@
+# Manual de uso da Agenda Alldev
+
+## Minha agenda
+
+Entre com a conta criada pelo administrador. A agenda pessoal mostra seus compromissos, atividades aceitas e reuniões compartilhadas em que você participa.
+
+- Clique em **Novo agendamento**, pressione **N** ou clique em um horário vazio. Informe o título e o tipo. O formulário sugere um horário livre e permite marcar **Sem horário definido**.
+- Use as setas e o botão **Hoje** para navegar. Clique na data central para ir a uma data específica. Alterne entre **Dia**, **Semana**, **Mês** e **Lista**.
+- Arraste um compromisso no modo Dia ou Semana para mover seu horário. Arraste sua borda inferior para mudar a duração. Pelo teclado, foque a borda e use as setas para ajustar 15 minutos. A alternativa pelo menu é **Reagendar**.
+- Em caso de sobreposição, a Agenda mostra quais compromissos estão no mesmo horário. Você pode ajustar o horário ou confirmar.
+- Em **Informações adicionais**, preencha detalhes quando necessários. É possível criar até 24 ocorrências diárias, semanais ou quinzenais. Os horários são avaliados juntos antes de gravar as ocorrências.
+- Clique em um compromisso para ver dados, anexos e histórico. Use o menu de ações para editar, reagendar, transferir, convidar, concluir ou cancelar.
+- Use **Ctrl+K** para buscar seus compromissos por título, cliente ou descrição.
+
+## Agenda da equipe
+
+Selecione quem você deseja consultar. A opção **Comparar com minha agenda** mostra, lado a lado, as duas agendas do dia selecionado. Compromissos pessoais e agendas marcadas como privadas aparecem como **Ocupado** aos demais colaboradores. Os dados internos ficam visíveis aos envolvidos.
+
+## Atribuição, transferência e convite
+
+| Ação | Como iniciar | Depois do aceite |
+| --- | --- | --- |
+| Atribuir uma atividade nova | Clique em **Atribuir atividade** na Caixa de Entrada ou selecione outro responsável no formulário de agendamento. | Entra na agenda do destinatário. O remetente acompanha pela caixa **Enviadas**. |
+| Transferir um atendimento | No compromisso existente, clique em **Transferir atendimento**. Informe o novo responsável e o que ainda falta fazer. | O mesmo atendimento muda de responsável. Histórico, anexos e identificador são preservados. |
+| Convidar um participante | No compromisso existente, clique em **Convidar**. | O compromisso passa a aparecer nas duas agendas, com o mesmo identificador. |
+
+Na Caixa de Entrada, abra uma solicitação e selecione **Aceitar**, **Recusar** ou **Sugerir outro horário**. A opção de sugerir devolve o horário ao remetente para confirmação. O aceite confirma apenas quando o servidor valida a ação. Ao concluir um atendimento recebido, a Agenda avisa os envolvidos. Use **Histórico** ou abra o compromisso para consultar a sequência de alterações.
+
+## Atendimentos e preferências
+
+A página **Atendimentos** separa itens agendados de atividades sem horário e permite combinar filtros de cliente, responsável, status, prioridade, tipo e período. Você pode editar o status no formulário ou concluir diretamente pelo menu do compromisso.
+
+Em **Configurações**, ajuste a jornada, os dias úteis, o almoço, a duração padrão, a visualização inicial e o tema. Ative a opção de notificações do sistema e conceda a permissão solicitada pelo navegador. Use o seletor de disponibilidade no rodapé para indicar **Disponível**, **Ocupado** ou **Ausente**.
+
+## Quando o servidor fica offline
+
+O rodapé mostra o estado da conexão. As alterações pessoais permitidas ficam salvas neste navegador e serão enviadas quando a rede voltar. Clique no indicador de conexão para ver a fila. Se houver conflito, confira o valor local e a versão do servidor antes de **Aplicar alteração revisada** ou **Descartar**. Preserve o perfil do navegador até concluir a sincronização.
