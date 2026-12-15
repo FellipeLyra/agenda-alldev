@@ -219,7 +219,8 @@ function navigation() {
       const count=id==='inbox'?badges:0;
       const accessibleLabel=label+(count?' ('+count+(count===1?' pendência)':' pendências)'):'');
       return '<button class="nav-link" type="button" data-action="nav"'+idAttr(id)+(page===id?' aria-current="page"':'')+
-        ' aria-label="'+esc(accessibleLabel)+'" title="'+esc(label)+'">'+icon(i,20)+'<span>'+label+'</span>'+(count?'<b aria-hidden="true">'+count+'</b>':'')+'</button>';
+        ' aria-label="'+esc(accessibleLabel)+'" title="'+esc(label)+'">'+(page===id?'<i class="nav-selection" aria-hidden="true"></i>':'')+
+        icon(i,20)+'<span>'+label+'</span>'+(count?'<b aria-hidden="true">'+count+'</b>':'')+'</button>';
     }).join('')+'</nav>'+
     '<div class="sidebar-bottom"><button class="profile" data-action="nav" data-id="settings" aria-label="Configurações de '+esc(u.name)+'"><span class="avatar">'+esc(initials(u.name))+'</span><span><strong>'+esc(u.name)+'</strong><small>'+(u.role==='admin'?'Administrador':'Colaborador')+'</small></span>'+icon('right',16)+'</button>'+
     '<button class="network" id="network" data-action="sync"></button><label class="presence"><span class="presence-dot" data-status="'+esc(state.settings.presence)+'"></span><select data-change="presence" aria-label="Disponibilidade">'+options(['Disponível','Ocupado','Ausente'],state.settings.presence)+'</select>'+icon('down',16)+'</label></div></aside>';
@@ -730,16 +731,22 @@ async function action(element,event) {
   switch (act) {
     case 'nav': {
       const fromMenu=sidebarOpen&&matchMedia('(max-width:760px)').matches;
-      const changed=page!==id;
+      const animateSelection=page!==id&&!fromMenu&&!matchMedia('(prefers-reduced-motion:reduce)').matches;
+      const previous=animateSelection?root.querySelector('.nav-selection').getBoundingClientRect():null;
       sidebarOpen=false;
       page=id;
       if (id==='team'&&team===own()) team=people(own())[0]?.[0]||own();
       render();
       const current=root.querySelector('.nav-link[aria-current="page"]');
       if (fromMenu) root.querySelector('.topbar [aria-controls="sidebar"]').focus();
-      else if (!event.detail) current.focus();
-      if (changed&&!matchMedia('(prefers-reduced-motion:reduce)').matches) {
-        current.animate([{ opacity:.72 },{ opacity:1 }],{duration:180,easing:'ease-out'});
+      else if (!event.detail) current.focus({preventScroll:true});
+      if (previous?.height) {
+        const selection=current.querySelector('.nav-selection');
+        const target=selection.getBoundingClientRect();
+        selection.animate([
+          {transform:'translateY('+(previous.top-target.top)+'px) scaleY('+(previous.height/target.height)+')'},
+          {transform:'none'},
+        ],{duration:320,easing:'cubic-bezier(.22,1,.36,1)'});
       }
       return;
     }
