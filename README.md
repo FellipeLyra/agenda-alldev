@@ -2,9 +2,21 @@
 
 Agenda interna em português para atendimentos, reuniões, compromissos e continuidade de trabalho. Um único computador executa o servidor e o SQLite. Os colaboradores usam um navegador conectado ao servidor pela rede local. A instalação, o uso e os backups podem ser feitos sem internet.
 
+## Downloads e documentação
+
+| Recurso | Link |
+| --- | --- |
+| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.0.0/Agenda-Alldev-Instalador-x64.exe) |
+| Manual de uso | [Abrir o manual](MANUAL.md) |
+| Instalação no Windows | [Ver instruções](#instalar-no-windows) |
+| Configuração da rede local | [Configurar HTTPS e acesso da equipe](#habilitar-acesso-pela-rede-local) |
+| Backup e recuperação | [Configurar backup e restaurar dados](#backup-e-recuperação) |
+| Código-fonte | [Baixar ZIP da versão 1.0.0](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.0.0.zip) |
+| Versão 1.0.0 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.0.0) |
+
 ## Instalar no Windows
 
-1. Abra **Agenda Alldev - Instalador x64.exe** em um computador Windows x64. O instalador usa Windows Forms e inclui o runtime Node.js para o servidor. O executável não tem assinatura de código.
+1. Abra **Agenda-Alldev-Instalador-x64.exe** em um computador Windows x64. O instalador usa Windows Forms e inclui o runtime Node.js para o servidor. O executável não tem assinatura digital.
 2. Escolha **Configurar este computador como servidor**. A opção de iniciar com o Windows cria um atalho que executa o servidor ao entrar na conta que instalou a Agenda.
 3. Quando o navegador abrir em http://127.0.0.1:41777, cadastre o primeiro administrador e entre.
 4. Em **Configurações → Colaboradores**, crie as contas da equipe. A primeira execução começa com uma agenda vazia.
