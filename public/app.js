@@ -40,9 +40,11 @@ const person = id => state.users.find(u=>u.id===id)?.name || 'Colaborador';
 const category = id => state.categories.find(c=>c.id===id) || { name:'Compromisso',color:'#64748b',icon:'calendar' };
 const initials = name => name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();
 const dateLabel = value => value ? pretty.format(new Date(value)) : 'Sem horário definido';
+const finishLabel = a => a.end.length===10 ? a.end.split('-').reverse().join('/') :
+  a.end.slice(0,10)===a.start.slice(0,10) ? a.end.slice(11) : dateLabel(a.end);
 const appointmentDateLabel = a => a.start ? dateLabel(a.start) : a.dateOnly ? dayMonth.format(new Date(a.dateOnly+'T12:00'))+' · Sem horário' : dateLabel('');
 const appointmentDate = a => a.start?.slice(0,10) || a.dateOnly || '';
-const compactTime = a => a.start ? a.start.slice(11,16)+' – '+a.end.slice(11,16) : 'Sem horário';
+const compactTime = a => a.start ? a.start.slice(11,16)+(a.end?' – '+finishLabel(a):'') : 'Sem horário';
 const ended = a => ['Cancelado','Concluído'].includes(a.status);
 const idAttr = id => ' data-id="'+esc(id)+'"';
 const symbol = (name,size) => icon(name,size);
@@ -243,12 +245,15 @@ function toolbar() {
     '</div>'+button('new','Novo agendamento','plus','primary')+'</div></div>';
 }
 function dayEvents(list,d) {
-  const start=civil(d)+'T00:00',end=civil(addDay(d,1))+'T00:00';
-  return list.filter(a=>a.start && a.start<end && a.end>start).sort((a,b)=>a.start.localeCompare(b.start)||a.end.localeCompare(b.end));
+  const day=civil(d), start=day+'T00:00',end=civil(addDay(d,1))+'T00:00';
+  return list.filter(a=>a.start && a.start<end && (a.end ? a.end>start || a.end===day : a.start>=start))
+    .sort((a,b)=>a.start.localeCompare(b.start)||a.end.localeCompare(b.end));
 }
 function segment(a,d) {
   const day=civil(d);
-  return { a, start:a.start.slice(0,10)<day?0:minute(a.start.slice(11)), end:a.end.slice(0,10)>day?1440:minute(a.end.slice(11)) };
+  const start=a.start.slice(0,10)<day?0:minute(a.start.slice(11));
+  const end=!a.end ? start+1 : a.end.length===10||a.end.slice(0,10)>day ? 1440 : minute(a.end.slice(11));
+  return { a, start, end };
 }
 function layouts(list,d) {
   const result = dayEvents(list,d).map(a=>segment(a,d));
@@ -271,11 +276,12 @@ function eventCard(item,d,first,scale,compact,isReadOnly) {
   const editable=a.writable && !ended(a) && !isReadOnly;
   const badge=a.pending ? 'Pendente' : a.transferFrom ? 'Transferência' : a.participants?.length ? a.participants.length+1+' participantes' : a.status;
   const style='--event:'+esc(c.color)+';--top:'+((start-first)*scale)+'px;--height:'+Math.max(25,(end-start)*scale)+'px;--col:'+col+';--count:'+count;
-  return '<div class="event-card '+(compact?'compact ':'')+((end-start)*scale<46?'short ':'')+(ended(a)?'ended':'')+'" style="'+style+'"'+idAttr(a.id)+' data-when="'+civil(d)+'"'+(editable?' draggable="true"':'')+'>'+
+  return '<div class="event-card '+(compact?'compact ':'')+((end-start)*scale<46?'short ':'')+(ended(a)?'ended':'')+'" style="'+style+'"'+idAttr(a.id)+' data-when="'+civil(d)+'"'+(editable&&a.end.length!==10?' draggable="true"':'')+'>'+
     '<button class="event-open" data-action="detail"'+idAttr(a.id)+' aria-label="'+esc(a.title+', '+compactTime(a)+(badge?', '+badge:''))+'">'+
     '<span class="event-icon">'+icon(a.transferFrom?'repeat':c.icon,22)+'</span><span class="event-text"><strong>'+esc(a.title)+'</strong><small>'+esc(compactTime(a))+
     (!compact?' · '+esc(a.restricted ? c.name : a.client || c.name):'')+'</small></span>'+(!compact&&badge?'<span class="event-badge">'+esc(badge)+'</span>':'')+'</button>'+
-    (editable?iconButton('event-menu','more','Ações do compromisso',idAttr(a.id))+'<button class="resize" type="button" data-resize="'+esc(a.id)+'" aria-label="Redimensionar duração. Use as setas para ajustar 15 minutos."></button>':'')+'</div>';
+    (editable?iconButton('event-menu','more','Ações do compromisso',idAttr(a.id))+
+      (a.end.length===16?'<button class="resize" type="button" data-resize="'+esc(a.id)+'" aria-label="Redimensionar duração. Use as setas para ajustar 15 minutos."></button>':''):'')+'</div>';
 }
 function rangeFor(days,lists) {
   const starts = [minute(state.settings.start || '08:00')];
@@ -351,7 +357,7 @@ function freeMinutes(list,d) {
   const settings=state.settings;
   if (!settings.days.includes(d.getDay())) return 'Fora da jornada';
   const start=minute(settings.start),end=minute(settings.end);
-  const spans=dayEvents(list,d).filter(a=>a.status!=='Cancelado').map(a=>segment(a,d));
+  const spans=dayEvents(list,d).filter(a=>a.end&&a.status!=='Cancelado').map(a=>segment(a,d));
   spans.push({ start:minute(settings.lunchStart),end:minute(settings.lunchEnd) });
   const left=minutesAvailable(start,end,spans);
   return Math.floor(left/60)+'h '+pad(left%60)+'min';
@@ -479,11 +485,19 @@ const endForm = (label='Salvar') => formError+'<div class="form-footer full">'+b
 const textField = (name,label,value='',attrs='')=>'<label>'+esc(label)+'<input name="'+name+'" value="'+esc(value)+'" '+attrs+'></label>';
 const textarea = (name,label,value='')=>'<label class="full">'+esc(label)+'<textarea name="'+name+'" maxlength="4000" rows="2">'+esc(value)+'</textarea></label>';
 const selectField = (name,label,items,value,attrs='')=>'<label>'+esc(label)+'<select name="'+name+'" '+attrs+'>'+options(items,value)+'</select></label>';
-const scheduleFields = (start='',end='',required=false) => textField('start','Início',start,'type="datetime-local" '+(required?'required':''))+textField('end','Término',end,'type="datetime-local" '+(required?'required':''));
+const scheduleFields = (start='',end='',required=false) =>
+  '<div class="full">'+textField('start','Início',start,'type="datetime-local" '+(required?'required':''))+'</div>'+
+  textField('endDate','Data de término (opcional)',end.slice(0,10),'type="date"')+
+  textField('endTime','Hora de término (opcional)',end.slice(11),'type="time"')+
+  '<small class="full subtle">Só a hora usa o dia do início. Só a data ocupa até o fim do dia escolhido.</small>';
+function scheduleValues({start='',endDate='',endTime=''}) {
+  const end=endTime ? (endDate || start.slice(0,10))+'T'+endTime : endDate;
+  return {start,end};
+}
 const filesField = '<label class="full">Anexos locais<input name="files" type="file" multiple><small>Até seis arquivos de 5 MB por operação.</small></label>';
 function suggested(day=civil(date),owner=own()) {
   const p=state.settings, duration=p.duration||60;
-  const d=new Date(day+'T12:00'), appointmentsOfDay=dayEvents(taskSet(owner,appointments()),d).filter(x=>!ended(x)).map(a=>segment(a,d));
+  const d=new Date(day+'T12:00'), appointmentsOfDay=dayEvents(taskSet(owner,appointments()),d).filter(x=>x.end&&!ended(x)).map(a=>segment(a,d));
   const lunch={ start:minute(p.lunchStart),end:minute(p.lunchEnd) };
   const start=minute(p.start), end=minute(p.end);
   const first=day===civil(new Date())?Math.max(start,Math.ceil(minute(clock(new Date()))/15)*15):start;
@@ -497,11 +511,10 @@ function suggested(day=civil(date),owner=own()) {
 function formAppointment(a = {}, start, { duplicate=false,assignment=false,draft=true }={}) {
   const editing=Boolean(a.id)&&!duplicate;
   const isNew=!editing;
-  const duration=state.settings.duration||60;
-  const suggestedTime = start?[start,localTime(new Date(+new Date(start)+duration*60000))]:suggested();
   const key = !editing&&!duplicate&&draft ? 'draft:'+own()+':'+(assignment?'assign':'appointment') : '';
   const saved = key && !start ? local.get(key,null) : null;
-  const value=saved || (isNew?{ ...a,title:duplicate?a.title+' (cópia)':a.title,start:suggestedTime[0],end:suggestedTime[1] }:a);
+  const value=saved ? {...saved,...(Object.hasOwn(saved,'end') ? {} : scheduleValues(saved))} :
+    isNew ? { ...a,title:duplicate?a.title+' (cópia)':a.title,start:start||suggested()[0],end:'' } : a;
   const recipients=assignment?people(own()):people();
   openModal(editing?'Editar compromisso':assignment?'Atribuir atividade':duplicate?'Duplicar compromisso':'Novo agendamento',
     '<form data-form="appointment" class="form-grid" data-id="'+esc(editing?a.id:'')+'" data-version="'+esc(editing?a.version:'')+'" data-assignment="'+assignment+'">'+
@@ -529,7 +542,7 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,draft
   setUnscheduled(form,form.elements.unscheduled.checked);
 }
 function setUnscheduled(form,value) {
-  for (const k of ['start','end']) form.elements[k].disabled=value;
+  for (const k of ['start','endDate','endTime']) form.elements[k].disabled=value;
   form.elements.dateOnly.disabled=!value;
   form.querySelector('.date-only-field').hidden=!value;
 }
@@ -538,7 +551,7 @@ async function detail(id) {
   if (!a) throw new Error('Compromisso indisponível.');
   const c=category(a.category);
   const readonly=!a.writable || (page==='team' && team!==own() && (!compare || a.owner!==own()));
-  const properties=[['Tipo',c.name],['Horário',appointmentDateLabel(a)+(a.end?' até '+a.end.slice(11):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Prioridade',a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
+  const properties=[['Tipo',c.name],['Horário',appointmentDateLabel(a)+(a.end?' até '+finishLabel(a):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Prioridade',a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
   openModal(a.title,
     '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
     (a.description?'<h3>Descrição</h3><p class="preserve">'+esc(a.description)+'</p>':'')+(a.notes?'<h3>Observações internas</h3><p class="preserve">'+esc(a.notes)+'</p>':'')+
@@ -573,7 +586,7 @@ function share(a,kind) {
 function requestDetail(r) {
   if (!r) throw new Error('Solicitação indisponível.');
   const pending=r.status==='Pendente'&&r.recipient===own(), proposed=r.status==='Horário sugerido'&&r.sender===own();
-  const info=[['De',person(r.sender)],['Para',person(r.recipient)],['Cliente',r.client],['Horário sugerido',dateLabel(r.start)+(r.end?' até '+r.end.slice(11):'')],['Prioridade',r.priority],['Status',r.status],['Enviada em',dateLabel(r.created)],['Prazo',r.due?r.due.split('-').reverse().join('/'):'']];
+  const info=[['De',person(r.sender)],['Para',person(r.recipient)],['Cliente',r.client],['Horário sugerido',dateLabel(r.start)+(r.end?' até '+finishLabel(r):'')],['Prioridade',r.priority],['Status',r.status],['Enviada em',dateLabel(r.created)],['Prazo',r.due?r.due.split('-').reverse().join('/'):'']];
   openModal(r.kind+' · '+r.title,'<dl class="detail-grid">'+info.filter(([,v])=>v).map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
     [['Descrição',r.draft?.description],['Observações',r.draft?.notes],['Realizado',r.done],['A fazer',r.remaining],['Orientações',r.note]].filter(([,v])=>v).map(([k,v])=>'<h3>'+k+'</h3><p class="preserve">'+esc(v)+'</p>').join('')+
     (r.files?.length && !['Recusada','Finalizada'].includes(r.status)?'<h3>Anexos compartilhados</h3><div class="file-list">'+r.files.map(f=>'<a href="/api/attachment/'+esc(f.id)+'">'+icon('download',16)+esc(f.name)+'</a>').join('')+'</div>':'')+
@@ -666,7 +679,11 @@ function download(format) {
     content='\uFEFF'+[fields,...records.map(a=>[a.title,a.client,category(a.category).name,a.start,a.end,a.status,person(a.owner)])].map(row=>row.map(csvSafe).join(';')).join('\r\n');
   } else {
     const utc = new Date().toISOString().replace(/[-:]/g,'').slice(0,15)+'Z';
-    content=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Alldev//Agenda Alldev//PT-BR','CALSCALE:GREGORIAN',...records.filter(a=>a.start&&a.status!=='Cancelado').flatMap(a=>['BEGIN:VEVENT','UID:'+a.id+'@agenda-alldev.local','DTSTAMP:'+utc,'DTSTART:'+stamp(a.start),'DTEND:'+stamp(a.end),'SUMMARY:'+ical(a.title),'DESCRIPTION:'+ical(a.description),'END:VEVENT']),'END:VCALENDAR'].join('\r\n')+'\r\n';
+    content=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Alldev//Agenda Alldev//PT-BR','CALSCALE:GREGORIAN',...records.filter(a=>a.start&&a.status!=='Cancelado').flatMap(a=>{
+      const end=a.end.length===10 ? civil(addDay(new Date(a.end+'T12:00'),1))+'T00:00' : a.end;
+      return ['BEGIN:VEVENT','UID:'+a.id+'@agenda-alldev.local','DTSTAMP:'+utc,'DTSTART:'+stamp(a.start),
+        ...(end?['DTEND:'+stamp(end)]:[]),'SUMMARY:'+ical(a.title),'DESCRIPTION:'+ical(a.description),'END:VEVENT'];
+    }),'END:VCALENDAR'].join('\r\n')+'\r\n';
   }
   const url=URL.createObjectURL(new Blob([content],{type:format==='csv'?'text/csv;charset=utf-8':'text/calendar;charset=utf-8'}));
   const a=document.createElement('a');
@@ -721,7 +738,9 @@ async function action(element,event) {
       const form=element.form;
       const d=form.elements.start.value.slice(0,10)||civil(date), p=form.elements.owner?.value||own();
       const [start,end]=suggested(d,p);
-      form.elements.start.value=start;form.elements.end.value=end;
+      form.elements.start.value=start;
+      form.elements.endDate.value=end.slice(0,10);
+      form.elements.endTime.value=end.slice(11);
       form.elements.unscheduled.checked=false;setUnscheduled(form,false);
       return;
     }
@@ -877,7 +896,7 @@ async function submit(form) {
   if (type==='filter') { filter=data;render();return; }
   if (type==='date') { date=new Date(data.date+'T12:00');mini=monthAt(date);modal.close();render();return; }
   if (type==='appointment') {
-    const d={ ...data,id:form.dataset.id||uid(),start:data.start||'',end:data.end||'',files:await readFiles(form) };
+    const d={ ...data,...scheduleValues(data),id:form.dataset.id||uid(),files:await readFiles(form) };
     if (form.dataset.id) {
       d.version=Number(form.dataset.version);
       await operation('edit',d,{ offline:true,confirmable:true });
@@ -895,11 +914,11 @@ async function submit(form) {
     }
     if (draftKey) local.remove(draftKey);
   } else if (type==='share') {
-    await operation('send',{ ...data,appointment:form.dataset.id,version:Number(form.dataset.version),kind:form.dataset.kind,files:await readFiles(form) });
+    await operation('send',{ ...data,...scheduleValues(data),appointment:form.dataset.id,version:Number(form.dataset.version),kind:form.dataset.kind,files:await readFiles(form) });
     announce('Solicitação enviada.');
   } else if (type==='reply') {
     const answer=form.dataset.answer;
-    await operation('reply',{ id:form.dataset.id,answer,note:data.note,...(form.dataset.time==='true'?{ start:data.start||'',end:data.end||'' }:{}) },{ confirmable:true });
+    await operation('reply',{ id:form.dataset.id,answer,note:data.note,...(form.dataset.time==='true'?scheduleValues(data):{}) },{ confirmable:true });
     announce(answer==='accept'?'Aceite confirmado.':answer==='decline'?'Solicitação recusada.':'Sugestão enviada.');
   } else if (type==='requestNote') {
     await operation('requestNote',{id:form.dataset.id,note:data.note});
@@ -971,7 +990,7 @@ document.addEventListener('keydown',event=>{
 modal.addEventListener('click',event=>{if(event.target===modal){const r=modal.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)modal.close();}});
 modal.addEventListener('close',()=>{ if(!modal.open)draftKey=undefined; });
 async function reschedule(a,start,end) {
-  if(end<=start){announce('A duração mínima é de 15 minutos.','error');return;}
+  if(end&&end<=start){announce('A duração mínima é de 15 minutos.','error');return;}
   if(start===a.start&&end===a.end)return;
   try {
     await operation('edit',{ id:a.id,version:a.version,start,end },{offline:true,confirmable:true});
@@ -1003,11 +1022,11 @@ document.addEventListener('drop',event=>{
   try{data=JSON.parse(event.dataTransfer.getData('text/plain'));}catch{return;}
   const a=appointments().find(x=>x.id===data.id);
   if(!a?.writable)return;
-  const duration=+new Date(a.end)-+new Date(a.start);
   const min=Math.round((event.clientY-column.getBoundingClientRect().top)/Number(column.dataset.scale)/15)*15+Number(column.dataset.first)-data.grab;
   const start=column.dataset.day+'T'+hm(Math.max(0,Math.min(1425,min)));
   document.querySelector('.event-card.dragging')?.classList.remove('dragging');
-  void reschedule(a,start,localTime(new Date(+new Date(start)+duration)));
+  const end=a.end ? localTime(new Date(+new Date(start)+(+new Date(a.end)-+new Date(a.start)))) : '';
+  void reschedule(a,start,end);
 });
 document.addEventListener('pointerdown',event=>{
   const handle=event.target.closest('[data-resize]');

@@ -155,13 +155,24 @@ function notify(id, message, dedupe = null) {
 }
 function roomChanged() { for (const res of clients.keys()) res.write('event: change\ndata: {}\n\n'); }
 function schedule(start, end) {
-  if (!start && !end) return { start:'', end:'' };
-  required(isCivilMinute(start) && isCivilMinute(end) && end > start, 'Informe data e horários válidos. O término deve ser posterior ao início.');
+  start = start || '';
+  end = end || '';
+  if (!start && !end) return { start, end };
+  required(isCivilMinute(start), 'Informe uma data e hora de início válidas.');
+  if (end) {
+    const dateOnly = typeof end === 'string' && end.length === 10;
+    required(dateOnly ? isCivilMinute(end+'T00:00') && end>=start.slice(0,10) : isCivilMinute(end) && end>start,
+      'Informe um término válido e posterior ao início.');
+  }
   return { start, end };
 }
 function conflicts(owner, { start, end, id }, confirmed) {
-  if (!start || confirmed) return;
-  const collisions = query('SELECT a.* FROM appointments a WHERE (a.owner=? OR EXISTS (SELECT 1 FROM appointment_participants p WHERE p.appointment=a.id AND p.user_id=?)) AND a.id<>? AND a.start<? AND a.finish>?', owner, owner, id || '', end, start).map(decode).filter(a => !terminal(a));
+  if (!end || confirmed) return;
+  const finish = end.length===10 ? end+'T24:00' : end;
+  const collisions = query(`SELECT a.* FROM appointments a
+    WHERE (a.owner=? OR EXISTS (SELECT 1 FROM appointment_participants p WHERE p.appointment=a.id AND p.user_id=?))
+    AND a.id<>? AND a.start<? AND (CASE WHEN length(a.finish)=10 THEN a.finish || 'T24:00' ELSE a.finish END)>?`,
+    owner, owner, id || '', finish, start).map(decode).filter(a => !terminal(a));
   if (collisions.length) fail(409, 'Sobreposição com ' + collisions.map(a => a.title).join(', ') + '.', { overlap:true });
 }
 function details(input, previous = {}) {
@@ -380,8 +391,13 @@ function act(u,op) {
     case 'recurrence': {
       const count = Number(d.count);
       required(Number.isInteger(count) && count >= 2 && count <= 24 && [1,7,14].includes(d.step),'Recorrência inválida.');
-      required(isCivilMinute(d.start) && isCivilMinute(d.end),'Informe o horário da recorrência.');
-      return Array.from({ length:count },(_,i) => create(u,{ ...d,id:i ? undefined : d.id,start:shiftCivilDay(d.start,i*d.step),end:shiftCivilDay(d.end,i*d.step) }));
+      const {start,end}=categoryStart(d);
+      required(start,'Informe o horário da recorrência.');
+      return Array.from({ length:count },(_,i) => {
+        const days=i*d.step;
+        const finish=end.length===10 ? shiftCivilDay(end+'T00:00',days).slice(0,10) : end && shiftCivilDay(end,days);
+        return create(u,{ ...d,id:i ? undefined : d.id,start:shiftCivilDay(start,days),end:finish });
+      });
     }
     case 'edit': return change(u,d);
     case 'send': return send(u,d);

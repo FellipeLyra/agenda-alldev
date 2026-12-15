@@ -108,14 +108,14 @@ try{
   const make=(type,data)=>call('operation',{id:randomUUID(),type,data},auth.cookie);
   const joao=(await make('user',{name:'João',username:'joao',password,role:'member'})).body.result;
   await click('[data-action="new"]');
-  await fill({title:'Atendimento – Cliente A',client:'Cliente A',start:'2030-01-08T09:00',end:'2030-01-08T10:00'});
+  await fill({title:'Atendimento – Cliente A',client:'Cliente A',start:'2030-01-08T09:00',endTime:'10:00'});
   await submit();
   await until(()=>evaluate('!document.querySelector("dialog").open'),'O compromisso não foi salvo.');
   await click('[data-action="date"]');
   await fill({date:'2030-01-08'});
   await submit();
   await wait('.event-card');
-  assert.match(await text('.event-open'),/Cliente A/);
+  assert.match(await text('.event-open'),/Cliente A[\s\S]*09:00 – 10:00/);
   await click('.event-open');
   await wait('[data-action="transfer"]');
   await click('[data-action="transfer"]');
@@ -140,6 +140,24 @@ try{
   await click('[data-action="nav"][data-id="agenda"]');
   console.log('✓ Agenda de colega aparece no painel de equipe e é somente leitura');
 
+  for (const [title,start,endDate,expected] of [
+    ['Compromisso sem término','2030-01-08T12:00','',''],
+    ['Compromisso com data de término','2030-01-09T12:00','2030-01-10','2030-01-10'],
+  ]) {
+    await click('[data-action="new"]');
+    await fill({title,start,endDate});
+    await submit();
+    await until(()=>evaluate('!document.querySelector("dialog").open'),'Compromisso com término opcional não foi salvo.');
+    const data=(await call('state',undefined,auth.cookie)).body;
+    assert.equal(data.appointments.find(a=>a.title===title)?.end,expected);
+  }
+  await page.locator('.event-open').filter({hasText:'Compromisso sem término'}).click();
+  await click('dialog [data-action="edit"]');
+  assert.equal(await page.getByLabel('Data de término (opcional)').inputValue(),'');
+  assert.equal(await page.getByLabel('Hora de término (opcional)').inputValue(),'');
+  await click('dialog [data-action="close"]');
+  console.log('✓ Agendamento sem término, com só a hora ou só a data');
+
   await until(()=>evaluate('Boolean(navigator.serviceWorker.controller)'),'Service worker não assumiu o controle.');
   const port=new URL(origin).port;
   await stop(server);
@@ -147,7 +165,7 @@ try{
   await page.goto(origin+'/?offline=1');
   await until(()=>evaluate('document.querySelector("#network")?.innerText.includes("Offline")'),'A agenda em cache não abriu sem servidor.');
   await click('[data-action="new"]');
-  await fill({title:'Compromisso offline',start:'2030-01-08T11:00',end:'2030-01-08T12:00'});
+  await fill({title:'Compromisso offline',start:'2030-01-08T11:00'});
   await submit();
   await until(()=>evaluate('!document.querySelector("dialog").open'),'A alteração offline não entrou na fila.');
   await page.goto(origin+'/?offline=2');

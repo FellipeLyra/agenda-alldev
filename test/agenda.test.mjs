@@ -101,6 +101,27 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     assert.equal(a.start,'');
   });
 
+  await t.test('término opcional é preservado na agenda, na recorrência e no aceite',async()=>{
+    const start='2030-02-01T09:00';
+    const data={title:'Compromisso com término opcional',category:'task',start};
+    const id=await fellipe.action('create',data);
+    const interval=await fellipe.action('create',{...data,start:'2030-02-01T08:00',end:'2030-02-01T10:00'});
+    assert.equal(appointment(await fellipe.ok('state'),id).end,'');
+    assert.equal((await fellipe.operation('edit',{id,version:1,start,end:'2030-01-31'})).status,400);
+    assert.equal((await fellipe.operation('edit',{id,version:1,start,end:'2030-02-01'})).body.overlap,true);
+    await fellipe.action('edit',{id:interval,version:1,status:'Cancelado'});
+    await fellipe.action('edit',{id,version:1,start,end:'2030-02-01'});
+    assert.equal((await fellipe.operation('create',{...data,start:'2030-02-01T23:00',end:'2030-02-02T00:00'})).body.overlap,true);
+    await fellipe.action('edit',{id,version:2,start,end:''});
+    const request=await fellipe.action('send',{kind:'Transferência',recipient:member.id,appointment:id,version:3,start,remaining:'Finalizar a tarefa'});
+    await joao.action('reply',{id:request,answer:'accept'});
+    assert.equal(appointment(await joao.ok('state'),id).end,'');
+    for (const [end,expected] of [['',''],['2030-03-01','2030-03-08']]) {
+      const ids=await fellipe.action('recurrence',{...data,start:'2030-03-01T09:00',end,step:7,count:2});
+      assert.equal(appointment(await fellipe.ok('state'),ids[1]).end,expected);
+    }
+  });
+
   await t.test('separação das agendas, privacidade e conflito',async()=>{
     const a={ ...shape('Atendimento inicial'),client:'Cliente A',description:'Contexto preservado',files:[{name:'contexto.txt',content:Buffer.from('registro interno').toString('base64')}] };
     original=await fellipe.action('create',a);

@@ -6,13 +6,13 @@ Agenda interna em português para atendimentos, reuniões, compromissos e contin
 
 | Recurso | Link |
 | --- | --- |
-| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.2.3/Agenda-Alldev-Instalador-x64.exe) |
+| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.2.4/Agenda-Alldev-Instalador-x64.exe) |
 | Manual de uso | [Abrir o manual](MANUAL.md) |
 | Instalação no Windows | [Ver instruções](#instalar-no-windows) |
 | Rede cabeada em poucos cliques | [Configurar HTTPS e acesso da equipe](#habilitar-acesso-pela-rede-local) |
 | Backup e recuperação | [Configurar backup e restaurar dados](#backup-e-recuperação) |
-| Código-fonte | [Baixar ZIP da versão 1.2.3](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.2.3.zip) |
-| Versão 1.2.3 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.2.3) |
+| Código-fonte | [Baixar ZIP da versão 1.2.4](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.2.4.zip) |
+| Versão 1.2.4 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.2.4) |
 
 ## Instalar no Windows
 

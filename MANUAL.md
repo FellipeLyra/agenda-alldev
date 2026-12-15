@@ -30,6 +30,8 @@ Na Caixa de Entrada, abra uma solicitação e selecione **Aceitar**, **Recusar**
 
 A página **Atendimentos** separa itens agendados de atividades sem horário e permite combinar filtros de cliente, responsável, status, prioridade, tipo e período. Você pode editar o status no formulário ou concluir diretamente pelo menu do compromisso.
 
+Ao agendar, a data e a hora de término são opcionais. Deixe as duas em branco para marcar apenas o início, sem reservar um intervalo. Se preencher só a hora, a Agenda usa o dia do início. Se preencher só a data, o compromisso ocupa até o fim do dia escolhido.
+
 Em **Configurações**, ajuste a jornada, os dias úteis, o almoço, a duração padrão, a visualização inicial e o tema. Ative a opção de notificações do sistema e conceda a permissão solicitada pelo navegador. Use o seletor de disponibilidade no rodapé para indicar **Disponível**, **Ocupado** ou **Ausente**.
 
 ## Quando o servidor fica offline
