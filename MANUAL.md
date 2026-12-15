@@ -2,9 +2,9 @@
 
 ## Minha agenda
 
-Entre com a conta criada pelo administrador. A agenda pessoal mostra seus compromissos, atividades aceitas e reuniões compartilhadas em que você participa.
+Entre com sua conta de colaborador. Se ainda precisar de acesso, clique em **Criar conta** e aguarde a aprovação em **Configurações → Colaboradores**. A agenda pessoal mostra seus compromissos, atividades aceitas e reuniões compartilhadas em que você participa.
 
-- Clique em **Novo agendamento**, pressione **N** ou clique em um horário vazio. Informe o título e o tipo. O formulário sugere um horário livre e permite marcar **Sem horário definido**.
+- Clique em **Novo agendamento**, pressione **N** ou clique em um horário vazio. Informe o título e o tipo. O formulário sugere um horário livre. Para registrar só a data, marque **Sem horário definido** e escolha a data.
 - Use as setas e o botão **Hoje** para navegar. Clique na data central para ir a uma data específica. Alterne entre **Dia**, **Semana**, **Mês** e **Lista**.
 - Arraste um compromisso no modo Dia ou Semana para mover seu horário. Arraste sua borda inferior para mudar a duração. Pelo teclado, foque a borda e use as setas para ajustar 15 minutos. A alternativa pelo menu é **Reagendar**.
 - Em caso de sobreposição, a Agenda mostra quais compromissos estão no mesmo horário. Você pode ajustar o horário ou confirmar.

@@ -65,6 +65,42 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     assert.equal((await joao.call('shutdown',{})).status,403);
   });
 
+  await t.test('criação de conta com aprovação e confirmação de senha',async()=>{
+    const guest=client(server.origin);
+    const request={name:'Marta Teste',username:'marta',password:pass,confirmPassword:pass,role:'admin'};
+    assert.equal((await guest.call('register',{...request,confirmPassword:'diferente'})).status,400);
+    assert.equal((await guest.call('register',request)).status,202);
+    assert.equal((await guest.call('login',{username:'marta',password:pass})).status,401);
+    assert.deepEqual((await joao.ok('state')).accountRequests,[]);
+    const pending=(await fellipe.ok('state')).accountRequests.find(a=>a.username==='marta');
+    assert.ok(pending);
+    assert.equal(pending.password,undefined);
+    assert.equal((await joao.operation('reviewAccount',{id:pending.id,decision:'approve'})).status,403);
+    await fellipe.action('reviewAccount',{id:pending.id,decision:'approve'});
+    const marta=await guest.login('marta');
+    assert.equal(marta.role,'member');
+    const changed='Senha nova descartável';
+    assert.equal((await fellipe.operation('user',{id:marta.id,name:marta.name,role:'member',password:changed,confirmPassword:'errada'})).status,400);
+    await fellipe.action('user',{id:marta.id,name:marta.name,role:'member',password:changed,confirmPassword:changed});
+    assert.equal((await guest.call('login',{username:'marta',password:changed})).status,200);
+    assert.equal((await guest.ok('state')).me.username,'marta');
+  });
+
+  await t.test('tentativas incorretas não bloqueiam um login válido',async()=>{
+    const guest=client(server.origin);
+    const failed=await Promise.all(Array.from({length:13},()=>guest.call('login',{username:'joao',password:'senha errada'})));
+    assert.ok(failed.every(r=>r.status===401));
+    assert.equal((await guest.login('joao')).id,member.id);
+  });
+
+  await t.test('atividade com data e sem horário mantém a data ao editar',async()=>{
+    const id=await fellipe.action('create',{id:getId(),title:'Atividade sem hora marcada',category:'task',dateOnly:'2030-01-08'});
+    await fellipe.action('edit',{id,version:1,title:'Atividade revisada'});
+    const a=appointment(await fellipe.ok('state'),id);
+    assert.equal(a.dateOnly,'2030-01-08');
+    assert.equal(a.start,'');
+  });
+
   await t.test('separação das agendas, privacidade e conflito',async()=>{
     const a={ ...shape('Atendimento inicial'),client:'Cliente A',description:'Contexto preservado',files:[{name:'contexto.txt',content:Buffer.from('registro interno').toString('base64')}] };
     original=await fellipe.action('create',a);

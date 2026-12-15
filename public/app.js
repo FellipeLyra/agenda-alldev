@@ -11,7 +11,7 @@ const local = {
   remove(key) { localStorage.removeItem(storage+key); },
 };
 const empty = { users:[], appointments:[], categories:[], requests:[], notifications:[], history:[], statuses:[], priorities:[], settings:{} };
-let state = empty, net = 'Carregando', stream, polling, loginView = '', view = 'Dia', page = 'agenda';
+let state = empty, net = 'Carregando', stream, polling, loginView = '', registrationSent = false, view = 'Dia', page = 'agenda';
 let date = new Date(), mini = new Date(), team = '', compare = false, hideSide = false, inbox = 'Recebidas';
 let filter = {}, sidebarOpen = false, lastNotice, refreshing, syncing = false, activeMenu, resize, clockDay;
 let queue = [], draftKey;
@@ -40,6 +40,8 @@ const person = id => state.users.find(u=>u.id===id)?.name || 'Colaborador';
 const category = id => state.categories.find(c=>c.id===id) || { name:'Compromisso',color:'#64748b',icon:'calendar' };
 const initials = name => name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();
 const dateLabel = value => value ? pretty.format(new Date(value)) : 'Sem horário definido';
+const appointmentDateLabel = a => a.start ? dateLabel(a.start) : a.dateOnly ? dayMonth.format(new Date(a.dateOnly+'T12:00'))+' · Sem horário' : dateLabel('');
+const appointmentDate = a => a.start?.slice(0,10) || a.dateOnly || '';
 const compactTime = a => a.start ? a.start.slice(11,16)+' – '+a.end.slice(11,16) : 'Sem horário';
 const ended = a => ['Cancelado','Concluído'].includes(a.status);
 const idAttr = id => ' data-id="'+esc(id)+'"';
@@ -293,9 +295,12 @@ function timeline(days, lists, titles, editable, compact=false) {
       steps.slice(0,-1).map(t=>'<button class="time-slot" type="button" data-action="slot" data-id="'+civil(d)+'T'+hm(t)+'" style="top:'+((t-first)*scale)+'px;height:'+(60*scale)+'px" aria-label="Agendar às '+hm(t)+'"'+(editable[i]?'':' disabled')+'></button>').join('')+events+
       (today?'<div class="now-line" hidden><span></span></div>':'')+'</div>';
   }).join('');
+  const untimed=days.map((d,i)=>lists[i].filter(a=>!a.start&&a.dateOnly===civil(d)));
+  const datedRow=untimed.some(items=>items.length)?'<div class="timeline-head timeline-dated"><span>Sem horário</span>'+untimed.map(items=>'<div>'+
+    items.map(a=>'<button class="month-event" data-action="detail"'+idAttr(a.id)+' style="--event:'+category(a.category).color+'">'+esc(a.title)+'</button>').join('')+'</div>').join('')+'</div>':'';
   return '<div class="timeline-scroll"><div class="timeline '+(compact?'multi':'')+'" style="--body-height:'+height+'px;--days:'+days.length+'">'+
     (titles.length?'<div class="timeline-head"><span></span>'+titles.map(t=>'<strong>'+esc(t)+'</strong>').join('')+'</div>':'')+
-    '<div class="timeline-body">'+labels+cols+'</div></div></div>';
+    datedRow+'<div class="timeline-body">'+labels+cols+'</div></div></div>';
 }
 function calendarMatrix(d) {
   const start=addDay(monthAt(d),-monthAt(d).getDay());
@@ -305,15 +310,15 @@ function calendarMatrix(d) {
 const dayNames=['D','S','T','Q','Q','S','S'];
 function monthGrid(list) {
   return '<div class="month-grid">'+['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(n=>'<div class="month-label">'+n+'</div>').join('')+calendarMatrix(date).map(d=>{
-    const items=dayEvents(list,d);
+    const items=[...list.filter(a=>!a.start&&a.dateOnly===civil(d)),...dayEvents(list,d)];
     return '<div class="month-cell '+(d.getMonth()!==date.getMonth()?'muted':'')+'"><button class="month-day '+(civil(d)===civil(new Date())?'current':'')+'" data-action="open-day"'+idAttr(civil(d))+' aria-label="'+esc(dayMonth.format(d))+'">'+d.getDate()+'</button>'+
-      items.slice(0,3).map(a=>'<button class="month-event" data-action="detail"'+idAttr(a.id)+' style="--event:'+category(a.category).color+'">'+esc(compactTime(a).slice(0,5)+' '+a.title)+'</button>').join('')+
+      items.slice(0,3).map(a=>'<button class="month-event" data-action="detail"'+idAttr(a.id)+' style="--event:'+category(a.category).color+'">'+esc((a.start?compactTime(a).slice(0,5)+' ':'')+a.title)+'</button>').join('')+
       (items.length>3?'<button class="inline" data-action="open-day"'+idAttr(civil(d))+'>+'+(items.length-3)+' compromissos</button>':'')+'</div>';
   }).join('')+'</div>';
 }
 function listRow(a,teamMode=false) {
   const c=category(a.category);
-  return '<button class="list-row" data-action="detail"'+idAttr(a.id)+'><span class="list-icon" style="--event:'+c.color+'">'+icon(c.icon,20)+'</span><span class="row-title"><strong>'+esc(a.title)+'</strong><small>'+esc([a.client,c.name,teamMode?person(a.owner):''].filter(Boolean).join(' · '))+'</small></span><span class="row-date">'+esc(dateLabel(a.start))+'</span>'+
+  return '<button class="list-row" data-action="detail"'+idAttr(a.id)+'><span class="list-icon" style="--event:'+c.color+'">'+icon(c.icon,20)+'</span><span class="row-title"><strong>'+esc(a.title)+'</strong><small>'+esc([a.client,c.name,teamMode?person(a.owner):''].filter(Boolean).join(' · '))+'</small></span><span class="row-date">'+esc(appointmentDateLabel(a))+'</span>'+
     '<span class="pill '+(a.status==='Concluído'?'success':'')+'">'+esc(a.pending?'Pendente':a.status || 'Ocupado')+'</span>'+icon('right',17)+'</button>';
 }
 function agendaMain(all) {
@@ -334,7 +339,7 @@ function agendaMain(all) {
   } else if (view==='Mês') {
     content=monthGrid(shown);
   } else {
-    const list=shown.filter(a=>a.start>=civil(date)).sort((a,b)=>a.start.localeCompare(b.start));
+    const list=shown.filter(a=>appointmentDate(a)>=civil(date)).sort((a,b)=>(a.start||a.dateOnly).localeCompare(b.start||b.dateOnly));
     content='<div class="agenda-list">'+(list.map(a=>listRow(a,teamPage)).join('') || blank('calendar','Nenhum compromisso neste período','Mude a data ou crie um agendamento.'))+'</div>';
   }
   return '<section class="calendar-surface" aria-label="Calendário">'+toolbar()+(teamPage?
@@ -382,16 +387,21 @@ function tick() {
   if (changed && !modal.open) render();
 }
 function setupView() {
-  const setup=loginView==='setup';
+  const setup=loginView==='setup', register=loginView==='register', connect=loginView==='connect';
+  const newAccount=setup||register, login=loginView==='login';
   return '<main class="auth"><section class="auth-intro"><img src="/logo-branca.png" alt="Alldev"><div><span class="auth-icon">'+icon('calendar',36)+'</span><h1>Agenda Alldev</h1><p>Atendimentos, reuniões e compromissos da equipe em uma agenda local.</p></div><span class="auth-connection">'+icon('network',17)+' Rede interna</span></section>'+
-    '<section class="auth-card"><h2>'+(setup?'Configurar servidor':loginView==='connect'?'Conectar ao servidor':'Entrar na sua agenda')+'</h2>'+
-    '<p>'+(setup?'Crie a primeira conta de administrador neste computador.':loginView==='connect'?'Informe o endereço recebido do administrador.':'Use sua conta de colaborador para continuar.')+'</p>'+
-    '<form id="auth-form" data-form="'+(setup?'setup':loginView==='connect'?'connect':'login')+'">'+
-    (loginView==='connect'?'<label>Endereço do servidor<input name="url" placeholder="https://agenda.empresa.local:41777" required value="'+esc(local.get('server',''))+'"></label>':
-      (setup?'<label>Seu nome<input name="name" autocomplete="name" autofocus required maxlength="80"></label>':'')+
-      '<label>Usuário<input name="username" autocomplete="username" '+(setup?'pattern="[a-zA-Z0-9._\\-]{3,40}"':'autofocus')+' required></label><label>Senha<input name="password" type="password" autocomplete="'+(setup?'new-password':'current-password')+'" '+(setup?'minlength="10"':'')+' required></label>')+
-    '<div class="form-error" role="alert" hidden></div><button class="primary" type="submit">'+(setup?'Criar administrador':loginView==='connect'?'Abrir servidor':'Entrar')+icon('right',18)+'</button></form>'+
-    '<button class="inline auth-link" data-action="'+(loginView==='connect'?'retry':'connect')+'">'+(loginView==='connect'?'Tentar este servidor novamente':'Conectar a outro servidor')+'</button></section></main>';
+    '<section class="auth-card"><h2>'+(setup?'Configurar servidor':register?'Criar conta':connect?'Conectar ao servidor':'Entrar na sua agenda')+'</h2>'+
+    '<p>'+(setup?'Crie a primeira conta de administrador neste computador.':register?'O administrador da Agenda aprova o acesso de novos colaboradores.':connect?'Informe o endereço recebido do administrador.':'Use sua conta de colaborador para continuar.')+'</p>'+
+    (login&&registrationSent?'<p class="auth-notice" role="status">Solicitação recebida. Aguarde a aprovação do administrador antes de entrar.</p>':'')+
+    '<form id="auth-form" data-form="'+loginView+'">'+
+    (connect?'<label>Endereço do servidor<input name="url" placeholder="https://agenda.empresa.local:41777" required value="'+esc(local.get('server',''))+'"></label>':
+      (newAccount?'<label>Seu nome<input name="name" autocomplete="name" autofocus required maxlength="80"></label>':'')+
+      '<label>Usuário<input name="username" autocomplete="'+(newAccount?'off':'username')+'" '+(newAccount?'pattern="[a-zA-Z0-9._\\-]{3,40}"':'autofocus')+' required></label>'+
+      '<label>Senha<input name="password" type="password" autocomplete="'+(newAccount?'new-password':'current-password')+'" '+(newAccount?'minlength="10" placeholder="Mínimo de 10 caracteres"':'')+' required></label>'+
+      (register?'<label>Confirmar senha<input name="confirmPassword" type="password" autocomplete="new-password" minlength="10" required></label>':''))+
+    '<div class="form-error" role="alert" hidden></div><button class="primary" type="submit">'+(setup?'Criar administrador':register?'Solicitar acesso':connect?'Abrir servidor':'Entrar')+icon('right',18)+'</button></form>'+
+    '<div class="auth-links">'+(login?button('register','Criar conta','','inline auth-link'):'')+
+    (register?button('login-view','Voltar para entrar','','inline auth-link'):button(connect?'retry':'connect',connect?'Tentar este servidor novamente':'Conectar a outro servidor','','inline auth-link'))+'</div></section></main>';
 }
 function render() {
   document.documentElement.dataset.theme=state.settings.theme==='Escuro'?'dark':'light';
@@ -415,7 +425,7 @@ function inboxPage() {
 function workPage(all) {
   const list=all.filter(a=>!a.restricted && a.category!=='meeting' && a.category!=='personal').filter(a=>
     (!filter.client || a.client?.toLowerCase().includes(filter.client.toLowerCase()))&&(!filter.owner||a.owner===filter.owner)&&(!filter.status||a.status===filter.status)&&
-    (!filter.category||a.category===filter.category)&&(!filter.priority||a.priority===filter.priority)&&(!filter.from||a.start?.slice(0,10)>=filter.from)&&(!filter.to||(a.start && a.start.slice(0,10)<=filter.to)));
+    (!filter.category||a.category===filter.category)&&(!filter.priority||a.priority===filter.priority)&&(!filter.from||appointmentDate(a)>=filter.from)&&(!filter.to||(appointmentDate(a) && appointmentDate(a)<=filter.to)));
   const select=(n,label,values)=>'<label>'+label+'<select name="'+n+'">'+options([['','Todos'],...values],filter[n]||'')+'</select></label>';
   return '<div class="page-tools"><h2>Todos os atendimentos</h2>'+button('new','Novo agendamento','plus','primary')+'</div>'+
     '<form class="filters" data-form="filter"><label>Cliente<input name="client" value="'+esc(filter.client||'')+'" placeholder="Nome do cliente"></label>'+select('owner','Responsável',people())+
@@ -445,6 +455,9 @@ function settingsPage() {
     '<h3>Exportar minha agenda</h3><div class="button-row">'+button('export','CSV','download','secondary',idAttr('csv'))+button('export','ICS','download','secondary',idAttr('ics'))+'</div>'+
     '<h3>Conexão com o servidor</h3><p class="address">'+esc(location.origin)+'</p><div class="button-row">'+button('sync','Estado da sincronização','network')+button('server-switch','Trocar servidor','repeat')+'</div></section>'+
     (state.me.role==='admin'?'<section class="settings-card"><div class="settings-title"><h2>Colaboradores</h2>'+button('user','Adicionar','plus','primary')+'</div>'+
+      ((state.accountRequests||[]).length?'<h3>Solicitações de conta</h3>'+(state.accountRequests||[]).map(account=>
+        '<div class="account-request"><div><strong>'+esc(account.name)+'</strong><small>'+esc(account.username)+'</small></div><div class="button-row">'+
+        button('approve-account','Aprovar','','secondary',idAttr(account.id))+button('decline-account','Recusar','','inline',idAttr(account.id))+'</div></div>').join(''):'')+
       state.users.map(u=>'<button class="setting-row" data-action="user"'+idAttr(u.id)+'><span class="person-mini">'+esc(initials(u.name))+'</span><strong>'+esc(u.name)+'</strong><small>'+esc((u.role==='admin'?'Administrador':'Colaborador')+(u.active?'':' · Inativo'))+'</small>'+icon('edit',15)+'</button>').join('')+'</section>'+
       '<section class="settings-card"><div class="settings-title"><h2>Categorias</h2>'+button('category','Nova categoria','plus')+'</div>'+
       state.categories.map(c=>'<button class="setting-row" data-action="category"'+idAttr(c.id)+'><span class="category-dot" style="background:'+c.color+'"></span><strong>'+esc(c.name)+'</strong>'+icon('edit',15)+'</button>').join('')+'</section>'+
@@ -497,6 +510,7 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,draft
     textField('client','Cliente ou empresa',value.client,'maxlength="180"')+
     scheduleFields(value.start,value.end)+
     '<div class="full schedule-help">'+button('suggest','Sugerir horário livre','clock','inline')+'<label class="check-label"><input name="unscheduled" type="checkbox" data-change="unscheduled"'+checked(!value.start&&!value.end)+'> Sem horário definido</label></div>'+
+    '<div class="full date-only-field" hidden>'+textField('dateOnly','Data (opcional)',value.dateOnly,'type="date" disabled')+'</div>'+
     (editing?'<div class="form-static"><span>Responsável</span><strong>'+esc(person(a.owner))+'</strong></div>':
       selectField('owner','Responsável',recipients,value.owner&&recipients.some(([id])=>id===value.owner)?value.owner:assignment?recipients[0]?.[0]:own(),'required'))+
     selectField('status','Status',state.statuses,value.status==='Aguardando transferência'&&isNew?'Agendado':value.status||'Agendado')+
@@ -512,17 +526,19 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,draft
     endForm(assignment?'Enviar solicitação':'Salvar compromisso')+'</form>','drawer');
   draftKey=key || undefined;
   const form=modal.querySelector('form');
-  if (form.elements.unscheduled.checked) setUnscheduled(form,true);
+  setUnscheduled(form,form.elements.unscheduled.checked);
 }
 function setUnscheduled(form,value) {
   for (const k of ['start','end']) form.elements[k].disabled=value;
+  form.elements.dateOnly.disabled=!value;
+  form.querySelector('.date-only-field').hidden=!value;
 }
 async function detail(id) {
   const a=appointments().find(x=>x.id===id);
   if (!a) throw new Error('Compromisso indisponível.');
   const c=category(a.category);
   const readonly=!a.writable || (page==='team' && team!==own() && (!compare || a.owner!==own()));
-  const properties=[['Tipo',c.name],['Horário',dateLabel(a.start)+(a.end?' até '+a.end.slice(11):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Prioridade',a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
+  const properties=[['Tipo',c.name],['Horário',appointmentDateLabel(a)+(a.end?' até '+a.end.slice(11):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Prioridade',a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
   openModal(a.title,
     '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
     (a.description?'<h3>Descrição</h3><p class="preserve">'+esc(a.description)+'</p>':'')+(a.notes?'<h3>Observações internas</h3><p class="preserve">'+esc(a.notes)+'</p>':'')+
@@ -615,10 +631,17 @@ function syncPanel() {
     '<div class="button-row">'+button('retry-sync','Verificar conexão','network','primary')+'</div>');
 }
 function profileForm(u) {
-  openModal(u?'Editar colaborador':'Novo colaborador','<form data-form="user" data-id="'+esc(u?.id||'')+'" class="form-grid">'+
-    textField('name','Nome',u?.name,'required maxlength="80"')+textField('username','Usuário',u?.username,'required maxlength="40"')+
-    textField('password',u?'Nova senha (opcional)':'Senha inicial','','type="password" autocomplete="new-password" minlength="10" '+(u?'':'required'))+
-    selectField('role','Perfil de acesso',[['member','Colaborador'],['admin','Administrador']],u?.role || 'member')+
+  const noFill='data-lpignore="true" data-1p-ignore data-bwignore data-protonpass-ignore="true"';
+  const usernameAttrs='required minlength="3" maxlength="40" autocomplete="off" '+noFill;
+  const passwordAttrs='type="password" autocomplete="new-password" minlength="10" '+noFill+(u?'':' required');
+  openModal(u?'Editar colaborador':'Novo colaborador','<form data-form="user" data-id="'+esc(u?.id||'')+'" class="form-grid" autocomplete="off">'+
+    textField('name','Nome',u?.name,'required maxlength="80"')+(u?
+      '<div><div class="form-static identity-current"><span>Usuário</span><strong>'+esc(u.username)+'</strong>'+button('change-username','Alterar usuário','','inline')+'</div>'+
+      '<div class="identity-editor" hidden>'+textField('username','Usuário',u.username,usernameAttrs+' disabled')+'</div></div>':
+      textField('username','Usuário','',usernameAttrs))+
+    textField('password',u?'Nova senha (opcional)':'Senha inicial','',passwordAttrs)+
+    textField('confirmPassword','Confirmar senha','',passwordAttrs)+
+    '<div class="full">'+selectField('role','Perfil de acesso',[['member','Colaborador'],['admin','Administrador']],u?.role || 'member')+'</div>'+
     '<label class="check-label full"><input type="checkbox" name="active"'+checked(u?.active??true)+'> Conta ativa</label>'+
     '<label class="check-label full"><input type="checkbox" name="teamAccess"'+checked(u?.teamAccess??true)+'> Pode consultar agendas da equipe</label>'+endForm()+'</form>');
 }
@@ -723,6 +746,19 @@ async function action(element,event) {
     case 'inbox-tab': inbox=id;return render();
     case 'clear-filter': filter={};return render();
     case 'user': return profileForm(state.users.find(u=>u.id===id));
+    case 'change-username': {
+      const form=element.form;
+      form.querySelector('.identity-current').hidden=true;
+      form.querySelector('.identity-editor').hidden=false;
+      form.elements.username.disabled=false;
+      form.elements.username.focus();
+      return;
+    }
+    case 'approve-account':
+    case 'decline-account':
+      if (act==='decline-account'&&!window.confirm('Recusar esta solicitação de conta?')) return;
+      await operation('reviewAccount',{id,decision:act==='approve-account'?'approve':'decline'});
+      return announce(act==='approve-account'?'Conta aprovada.':'Solicitação recusada.');
     case 'category': return categoryForm(state.categories.find(c=>c.id===id));
     case 'system': return systemForm();
     case 'connection-code': {
@@ -761,13 +797,16 @@ async function action(element,event) {
       return openModal('Backup criado','<p>Cópia salva no servidor.</p><p class="address">'+esc(data.path)+'</p>');
     }
     case 'password': return openModal('Alterar senha','<form class="form-grid" data-form="password">'+textField('current','Senha atual','','type="password" required autocomplete="current-password"')+
-      textField('password','Nova senha','','type="password" minlength="10" required autocomplete="new-password"')+endForm('Alterar senha')+'</form>');
+      textField('password','Nova senha','','type="password" minlength="10" required autocomplete="new-password"')+
+      textField('confirmPassword','Confirmar nova senha','','type="password" minlength="10" required autocomplete="new-password"')+endForm('Alterar senha')+'</form>');
     case 'export': return download(id);
     case 'logout': await api('logout',{});if(modal.open)modal.close();return refresh();
     case 'server-switch':
       if (queue.length) throw new Error('Sincronize as alterações pendentes antes de trocar de servidor.');
       await api('logout',{});await refresh();loginView='connect';return render();
     case 'connect': loginView='connect';return render();
+    case 'register': registrationSent=false;loginView='register';return render();
+    case 'login-view': loginView='login';return render();
     case 'retry': return boot();
     case 'sync': return syncPanel();
     case 'retry-sync': await refresh();return syncPanel();
@@ -810,9 +849,19 @@ async function readFiles(form) {
 }
 async function submit(form) {
   const input=new FormData(form), data=Object.fromEntries(input), type=form.dataset.form;
+  if (['register','user','password'].includes(type) && (data.password||'')!==(data.confirmPassword||''))
+    throw new Error('As senhas não coincidem.');
+  if (type==='register') {
+    await api('register',data);
+    registrationSent=true;
+    loginView='login';
+    render();
+    return;
+  }
   if (type==='setup' || type==='login') {
     if(type==='setup')await api('setup',data);
     await api('login',{ username:data.username,password:data.password });
+    registrationSent=false;
     await refresh();
     if (own()) connect();
     return;

@@ -6,6 +6,7 @@ import { DatabaseSync, backup } from 'node:sqlite';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isCivilMinute, shiftCivilDay } from './public/calendar-core.js';
 import { connectionIdentity, createConnectionKey, startNetworkDiscovery } from './network-discovery.mjs';
 
@@ -39,6 +40,12 @@ if (!one('PRAGMA user_version').user_version) transaction(() => {
     ['personal','Compromisso pessoal','#64748b','coffee'], ['other','Outros','#4f62ae','calendar']
   ]) run('INSERT INTO categories VALUES (?,?)', id, json({ name, color, icon }));
 });
+if (one('PRAGMA user_version').user_version === 1) transaction(() => {
+  db.exec(`CREATE TABLE account_requests (
+    id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+    password TEXT NOT NULL, requested_at TEXT NOT NULL
+  ); PRAGMA user_version=2;`);
+});
 const statuses = ['Agendado','Em andamento','Aguardando retorno','Aguardando transferência','Transferido','Concluído','Cancelado'];
 const priorities = ['Baixa','Normal','Alta','Urgente'];
 const clean = (v, max = 4000) => typeof v === 'string' ? v.trim().slice(0, max) : '';
@@ -51,7 +58,7 @@ const user = (id) => {
 const defaults = { start:'08:00', end:'18:00', lunchStart:'12:00', lunchEnd:'13:00', days:[1,2,3,4,5], duration:60, view:'Dia', theme:'Claro', presence:'Disponível', native:false, sounds:false, private:false };
 const settings = (id) => ({ ...defaults, ...parse(one('SELECT data FROM user_settings WHERE user_id=?', id)?.data || '{}') });
 const clients = new Map();
-const rates = new Map();
+const registrationRates = new Map();
 let stopping = false;
 let connectionCode, discovery;
 const terminal = (a) => ['Concluído','Cancelado'].includes(a.status);
@@ -62,13 +69,19 @@ function secret(password, salt = randomBytes(16)) {
   const hash = argon2Sync('argon2id', { message: Buffer.from(password), nonce: salt, parallelism: 1, memory: 19456, passes: 2, tagLength: 32 });
   return salt.toString('hex') + ':' + hash.toString('hex');
 }
-function saveUser(data, id) {
+function accountFields(data, editing = false) {
   const name = clean(data.name, 80), username = clean(data.username, 40).toLowerCase();
   const password = clean(data.password, 256);
   required(name && /^[a-z0-9._-]{3,40}$/.test(username), 'Informe um nome e um usuário válido.');
-  required((id && !password) || password.length >= 10, 'A senha precisa ter pelo menos 10 caracteres.');
+  required((editing && !password) || password.length >= 10, 'A senha precisa ter pelo menos 10 caracteres.');
+  return { name,username,password };
+}
+function saveUser(data, id) {
   const current = id && user(id);
   if (id && !current) fail(404, 'Colaborador indisponível.');
+  const { name,username,password }=accountFields({...data,username:data.username??current?.username},Boolean(id));
+  if (id && (data.password || data.confirmPassword))
+    required(data.password === data.confirmPassword,'As senhas não coincidem.');
   if (one('SELECT id FROM users WHERE username=? AND id<>?', username, id || '')) fail(409, 'Nome de usuário em uso.');
   const profile = { name, role: data.role === 'admin' ? 'admin' : 'member', active: data.active !== false, teamAccess:data.teamAccess !== false };
   if (current?.role === 'admin' && (!profile.active || profile.role !== 'admin')) {
@@ -84,6 +97,34 @@ function saveUser(data, id) {
   const created = randomUUID();
   run('INSERT INTO users VALUES (?,?,?,?)', created, username, secret(password), json(profile));
   return created;
+}
+function registerAccount(data) {
+  const {name,username,password}=accountFields(data);
+  required(data.password===data.confirmPassword,'As senhas não coincidem.');
+  if (!one('SELECT 1 FROM users LIMIT 1')) fail(409,'O administrador precisa configurar o servidor primeiro.');
+  const hash=secret(password);
+  return transaction(()=>{
+    if (one('SELECT 1 FROM users WHERE username=?',username) || one('SELECT 1 FROM account_requests WHERE username=?',username)) return false;
+    const id=randomUUID();
+    run('INSERT INTO account_requests VALUES (?,?,?,?,?)',id,username,name,hash,now());
+    for (const row of query('SELECT id,data FROM users')) {
+      const profile=parse(row.data);
+      if (profile.active && profile.role==='admin') notify(row.id,'Nova solicitação de conta: '+name,'account:'+id);
+    }
+    return true;
+  });
+}
+function reviewAccount(d) {
+  const request=one('SELECT * FROM account_requests WHERE id=?',clean(d.id,40));
+  if (!request) fail(404,'Solicitação de conta indisponível.');
+  required(['approve','decline'].includes(d.decision),'Selecione uma decisão válida.');
+  if (d.decision==='approve') {
+    if (one('SELECT 1 FROM users WHERE username=?',request.username)) fail(409,'Este usuário já foi cadastrado. Você pode recusar a solicitação.');
+    const profile={name:request.name,role:'member',active:true,teamAccess:true};
+    run('INSERT INTO users VALUES (?,?,?,?)',randomUUID(),request.username,request.password,json(profile));
+  }
+  run('DELETE FROM account_requests WHERE id=?',request.id);
+  return true;
 }
 function auth(req) {
   const token = /(?:^|; )agenda=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
@@ -129,15 +170,18 @@ function details(input, previous = {}) {
   required(title && one('SELECT id FROM categories WHERE id=?', category), 'Informe o título e um tipo válido.');
   const status = input.status ?? previous.status ?? 'Agendado';
   const priority = input.priority ?? previous.priority ?? 'Normal';
+  const dateOnly = input.dateOnly ?? previous.dateOnly ?? '';
   required(statuses.includes(status) && priorities.includes(priority), 'Status ou prioridade inválidos.');
+  required(typeof dateOnly==='string' && (!dateOnly || isCivilMinute(dateOnly+'T00:00')),'Informe uma data válida.');
   return { title, category, status, priority, client:clean(input.client ?? previous.client, 180),
     description:clean(input.description ?? previous.description), notes:clean(input.notes ?? previous.notes),
+    dateOnly,
     reminder:Math.max(0, Math.min(10080, Number(input.reminder ?? previous.reminder) || 0)),
     transferFrom:previous.transferFrom || '', created:previous.created || now() };
 }
 function persist(id, owner, time, data, version) {
   run('INSERT INTO appointments VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,start=excluded.start,finish=excluded.finish,version=excluded.version,data=excluded.data',
-    id, owner, time.start, time.end, version, json(data));
+    id, owner, time.start, time.end, version, json(time.start&&data.dateOnly?{ ...data,dateOnly:'' }:data));
 }
 function attachments(id, files) {
   if (!Array.isArray(files)) return [];
@@ -315,11 +359,12 @@ function state(u) {
   const roster = query('SELECT id,username,data FROM users ORDER BY username').map(row => ({ id:row.id, username:row.username, ...parse(row.data), presence:settings(row.id).presence }));
   const appointments = query('SELECT * FROM appointments ORDER BY start,id').map(decode).flatMap(a => {
     if (involved(a,u.id)) return [{ ...a, participants:members(a.id), writable:a.owner === u.id }];
-    if (!a.start || terminal(a) || (u.role !== 'admin' && u.teamAccess === false)) return [];
+    if ((!a.start && !a.dateOnly) || terminal(a) || (u.role !== 'admin' && u.teamAccess === false)) return [];
     const hidden = settings(a.owner).private || a.category === 'personal';
-    return [{ id:a.id, owner:a.owner, start:a.start, end:a.end, title:hidden ? 'Ocupado' : a.title, category:hidden ? 'personal' : a.category, status:hidden ? '' : a.status, participants:members(a.id), restricted:true }];
+    return [{ id:a.id, owner:a.owner, start:a.start, end:a.end, dateOnly:a.dateOnly, title:hidden ? 'Ocupado' : a.title, category:hidden ? 'personal' : a.category, status:hidden ? '' : a.status, participants:members(a.id), restricted:true }];
   });
   return { me:u, settings:settings(u.id), users:roster.map(({ username, ...row }) => u.role === 'admin' ? { ...row,username } : row),
+    accountRequests:u.role==='admin'?query('SELECT id,username,name,requested_at FROM account_requests ORDER BY requested_at'):[],
     categories:query('SELECT * FROM categories ORDER BY rowid').map(row => ({ id:row.id,...parse(row.data) })),
     appointments, requests:query('SELECT * FROM activity_requests WHERE sender=? OR recipient=? ORDER BY rowid DESC',u.id,u.id).map(requestRecord),
     notifications:query('SELECT id,at,message,seen FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 100',u.id),
@@ -360,11 +405,13 @@ function act(u,op) {
       required(timingSafeEqual(Buffer.from(old),Buffer.from(calculated)),'A senha atual está incorreta.');
       const next = clean(d.password,256);
       required(next.length >= 10,'A nova senha precisa ter pelo menos 10 caracteres.');
+      required(d.password===d.confirmPassword,'As senhas não coincidem.');
       run('UPDATE users SET password=? WHERE id=?',secret(next),u.id);
       run('DELETE FROM sessions WHERE user_id=?',u.id);
       return true;
     }
     case 'user': admin(u); return saveUser(d,d.id);
+    case 'reviewAccount': admin(u); return reviewAccount(d);
     case 'category': {
       admin(u);
       required(clean(d.name,60) && /^#[a-f0-9]{6}$/i.test(d.color),'Informe o nome e uma cor válida.');
@@ -420,7 +467,7 @@ function remind() {
 const loop = setInterval(() => {
   for (const [res,req] of clients) { if (!auth(req)) res.end(); else res.write(': ping\n\n'); }
   run('DELETE FROM sessions WHERE expires<=?',Date.now());
-  for (const [key,value] of rates) if (value.until < Date.now()) rates.delete(key);
+  for (const [key,value] of registrationRates) if (value.until < Date.now()) registrationRates.delete(key);
   try { remind(); } catch (error) { console.error('Lembretes:',error.message); }
   if (config.autoBackup !== false && sys('lastBackup') !== now().slice(0,10)) makeBackup().catch(error => console.error('Backup:',error.message));
 },30000);
@@ -466,18 +513,23 @@ const serve = async(req,res) => {
     });
     return out(res,{ ok:true });
   }
-  if (path === '/api/login' && req.method === 'POST') {
-    const key = ip;
-    const counter = rates.get(key) || { count:0,until:0 };
+  if (path === '/api/register' && req.method === 'POST') {
+    const counter = registrationRates.get(ip) || { count:0,until:0 };
     if (counter.until < Date.now()) { counter.count=0; counter.until=Date.now()+60000; }
-    if (++counter.count > 12) fail(429,'Muitas tentativas. Aguarde um minuto.');
-    rates.set(key,counter);
+    if (++counter.count > 6) fail(429,'Aguarde um minuto para enviar outra solicitação de conta.');
+    registrationRates.set(ip,counter);
+    if (registerAccount(await body(req))) roomChanged();
+    return out(res,{ ok:true },202);
+  }
+  if (path === '/api/login' && req.method === 'POST') {
     const d = await body(req);
     const row = one('SELECT * FROM users WHERE username=?',clean(d.username,40).toLowerCase());
     const stored = row?.password || fake;
     const calculated = secret(clean(d.password,256),Buffer.from(stored.split(':')[0],'hex'));
-    if (!timingSafeEqual(Buffer.from(stored),Buffer.from(calculated)) || !row || !parse(row.data).active) fail(401,'Usuário ou senha inválidos.');
-    rates.delete(key);
+    if (!timingSafeEqual(Buffer.from(stored),Buffer.from(calculated)) || !row || !parse(row.data).active) {
+      await delay(300);
+      fail(401,'Usuário ou senha inválidos.');
+    }
     const token = randomBytes(32).toString('hex');
     run('INSERT INTO sessions VALUES (?,?,?)',hid(token),row.id,Date.now()+7*86400000);
     cookie(res,token,604800);

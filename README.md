@@ -6,20 +6,20 @@ Agenda interna em português para atendimentos, reuniões, compromissos e contin
 
 | Recurso | Link |
 | --- | --- |
-| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.2.1/Agenda-Alldev-Instalador-x64.exe) |
+| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.2.2/Agenda-Alldev-Instalador-x64.exe) |
 | Manual de uso | [Abrir o manual](MANUAL.md) |
 | Instalação no Windows | [Ver instruções](#instalar-no-windows) |
 | Rede cabeada em poucos cliques | [Configurar HTTPS e acesso da equipe](#habilitar-acesso-pela-rede-local) |
 | Backup e recuperação | [Configurar backup e restaurar dados](#backup-e-recuperação) |
-| Código-fonte | [Baixar ZIP da versão 1.2.1](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.2.1.zip) |
-| Versão 1.2.1 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.2.1) |
+| Código-fonte | [Baixar ZIP da versão 1.2.2](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.2.2.zip) |
+| Versão 1.2.2 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.2.2) |
 
 ## Instalar no Windows
 
 1. Abra **Agenda-Alldev-Instalador-x64.exe** em um computador Windows x64. O instalador usa Windows Forms e inclui o runtime Node.js para o servidor. O executável não tem assinatura digital.
 2. Escolha **Configurar este computador como servidor**. A opção de iniciar com o Windows cria um atalho que executa o servidor ao entrar na conta que instalou a Agenda.
 3. Quando o navegador abrir em http://127.0.0.1:41777, cadastre o primeiro administrador e entre.
-4. Em **Configurações → Colaboradores**, crie as contas da equipe. A primeira execução começa com uma agenda vazia.
+4. Os colegas podem selecionar **Criar conta** na tela inicial. Em **Configurações → Colaboradores**, aprove as solicitações ou adicione contas diretamente. A primeira execução começa com uma agenda vazia.
 5. Para acessar por outros computadores, configure HTTPS conforme a seção seguinte. Nos clientes, abra o endereço fornecido pelo administrador ou use o modo **Conectar a um servidor existente** do instalador para criar um atalho.
 
 A instalação por usuário fica em **%LOCALAPPDATA%\Agenda Alldev**. O subdiretório **dados** contém o SQLite. **servidor.log** e **servidor-erros.log** ficam na pasta da aplicação. Para instalar uma atualização, execute o novo instalador no modo servidor. Ele encerra a instância instalada, substitui os arquivos do programa e inicia a nova versão. O diretório **dados** é preservado. Ao atualizar uma versão antiga, o instalador faz uma cópia do banco antes de encerrar o processo. A equipe fica offline durante a reinstalação. Para remover atalhos e arquivos, encerre o servidor, preserve um backup dos dados e remova a pasta e os atalhos criados.
@@ -96,7 +96,7 @@ npm run test:browser
 O teste de navegador usa Playwright e um navegador Chromium, como Edge ou Chrome. Instale Playwright no ambiente de teste ou informe o caminho do pacote existente com **ALLDEV_PLAYWRIGHT**. Se necessário, indique o executável do navegador em **ALLDEV_CHROME**. O servidor e os testes de integração não precisam do Playwright. Os testes trabalham com dados temporários e portas distintas. Para trocar o local de dados e a porta no servidor, use **ALLDEV_DATA** e **ALLDEV_PORT** ou edite **servidor.json**. Para produção na rede, a configuração persistente de HTTPS é necessária.
 
 - **server.mjs** serve a interface e a API REST, autentica com Argon2id e emite eventos de atualização por SSE.
-- **schema.sql** contém a migração v1. SQLite mantém dados, anexos e histórico no computador servidor.
+- **schema.sql** contém o esquema inicial. O servidor executa as migrações ao iniciar. SQLite mantém dados, anexos e histórico no computador servidor.
 - **public** contém a interface web instalável e o cache local. O navegador pode oferecer sua própria opção de instalação do aplicativo.
 - **maintenance.mjs** restaura uma cópia SQLite validada com o servidor parado.
 - **installer** contém os scripts do Windows e o código-fonte do instalador.

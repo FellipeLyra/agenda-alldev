@@ -77,6 +77,33 @@ try{
   await wait('[data-action="new"]');
   console.log('✓ Assistente, autenticação e agenda inicial no navegador');
 
+  const guest=await browser.newPage();
+  try {
+    await guest.goto(origin);
+    await guest.getByRole('button',{name:'Criar conta',exact:true}).click();
+    await guest.getByLabel('Seu nome').fill('Marta Navegador');
+    await guest.getByLabel('Usuário').fill('marta.navegador');
+    await guest.getByLabel('Senha',{exact:true}).fill(password);
+    await guest.getByLabel('Confirmar senha').fill(password);
+    await guest.getByRole('button',{name:'Solicitar acesso'}).click();
+    await guest.getByRole('status').getByText('Solicitação recebida.',{exact:false}).waitFor();
+    await click('[data-action="nav"][data-id="settings"]');
+    await page.locator('.account-request').filter({hasText:'Marta Navegador'}).getByRole('button',{name:'Aprovar'}).click();
+    await page.locator('.setting-row').filter({hasText:'Marta Navegador'}).click();
+    assert.equal(await text('dialog .identity-current strong'),'marta.navegador');
+    await page.getByLabel('Nova senha (opcional)').fill(password);
+    await page.getByLabel('Confirmar senha').fill('Senha descartável diferente');
+    await page.getByRole('button',{name:'Salvar',exact:true}).click();
+    await page.getByText('As senhas não coincidem.',{exact:true}).waitFor();
+    await click('dialog [data-action="close"]');
+    await guest.getByLabel('Usuário').fill('marta.navegador');
+    await guest.getByLabel('Senha',{exact:true}).fill(password);
+    await guest.getByRole('button',{name:'Entrar',exact:true}).click();
+    await guest.getByRole('button',{name:'Novo agendamento'}).waitFor();
+    console.log('✓ Solicitação, aprovação, usuário cadastrado e confirmação de senha');
+  } finally { await guest.close(); }
+  await click('[data-action="nav"][data-id="agenda"]');
+
   const auth=await call('login',{username:'fellipe',password});
   const make=(type,data)=>call('operation',{id:randomUUID(),type,data},auth.cookie);
   const joao=(await make('user',{name:'João',username:'joao',password,role:'member'})).body.result;
