@@ -6,13 +6,13 @@ Agenda interna em português para atendimentos, reuniões, compromissos e contin
 
 | Recurso | Link |
 | --- | --- |
-| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.1.2/Agenda-Alldev-Instalador-x64.exe) |
+| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.2.0/Agenda-Alldev-Instalador-x64.exe) |
 | Manual de uso | [Abrir o manual](MANUAL.md) |
 | Instalação no Windows | [Ver instruções](#instalar-no-windows) |
 | Rede cabeada em poucos cliques | [Configurar HTTPS e acesso da equipe](#habilitar-acesso-pela-rede-local) |
 | Backup e recuperação | [Configurar backup e restaurar dados](#backup-e-recuperação) |
-| Código-fonte | [Baixar ZIP da versão 1.1.2](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.1.2.zip) |
-| Versão 1.1.2 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.1.2) |
+| Código-fonte | [Baixar ZIP da versão 1.2.0](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.2.0.zip) |
+| Versão 1.2.0 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.2.0) |
 
 ## Instalar no Windows
 
@@ -26,13 +26,15 @@ A instalação por usuário fica em **%LOCALAPPDATA%\Agenda Alldev**. O subdiret
 
 ### Habilitar acesso pela rede local
 
-#### Usar um convite na rede cabeada
+#### Usar o código do servidor na rede cabeada
 
 1. **No servidor**, marque **Configurar a rede cabeada agora** ao instalar. Se a Agenda já estiver instalada, abra **Agenda Alldev - Compartilhar na rede** na Área de Trabalho. O assistente reinicia o servidor quando a rede precisa ser habilitada.
-2. Confirme a Ethernet indicada pelo assistente e aprove as solicitações do Windows para a porta e o certificado. O assistente inicia a Agenda e grava **Convite-Agenda-Alldev.agenda-alldev** na Área de Trabalho. Envie esse convite e o instalador ao colega. O convite contém o endereço e o certificado público do servidor.
-3. **No outro PC**, execute o instalador, selecione **Conectar a um servidor existente → Abrir convite**, escolha o arquivo e clique em **Conectar**. Confie no certificado se você recebeu o convite diretamente de quem configurou o servidor. O navegador abre a Agenda e o atalho fica disponível para os próximos acessos.
+2. Confirme a Ethernet indicada e aprove as permissões do Windows. Se a rede já funcionava antes da versão 1.2.0, abra o atalho uma vez para liberar a descoberta no Firewall do Windows. Copie o código que o assistente mostra e envie-o ao colega. O código também aparece em **Código do servidor** para o administrador no computador servidor.
+3. **No outro PC da mesma rede**, execute o instalador, selecione **Conectar a um servidor existente**, cole ou digite o código e clique em **Conectar**. Após a confirmação no Windows, o navegador abre a Agenda. Entre com a conta de colaborador e use o atalho nas próximas visitas.
 
-O assistente usa a porta 41777 na Ethernet com endereço IPv4 privado e perfil **Privado** ou **Domínio**. Para manter os convites válidos, reserve o IP do servidor no roteador ou DHCP. Para servidores com certificados internos já confiáveis, informe diretamente o endereço HTTPS ao instalar o cliente.
+O código pertence à instalação do servidor e permanece o mesmo ao fechar, reiniciar ou atualizar a Agenda. Ele é preservado no banco de dados e nos backups. Use a conta de colaborador para entrar na Agenda.
+
+O assistente usa HTTPS na porta TCP 41777 e descoberta local na porta UDP 41778. A descoberta funciona no mesmo segmento de rede e não usa a internet. Reserve o IP do servidor no roteador ou DHCP para conservar a configuração de rede. Em redes onde a descoberta estiver bloqueada, use o endereço HTTPS e configure a confiança do certificado no cliente.
 
 #### Configuração manual
 

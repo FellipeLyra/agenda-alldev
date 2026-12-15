@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unw
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isCivilMinute, shiftCivilDay } from './public/calendar-core.js';
+import { connectionIdentity, createConnectionKey, startNetworkDiscovery } from './network-discovery.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const dir = resolve(process.env.ALLDEV_DATA || join(root, 'dados'));
@@ -52,6 +53,7 @@ const settings = (id) => ({ ...defaults, ...parse(one('SELECT data FROM user_set
 const clients = new Map();
 const rates = new Map();
 let stopping = false;
+let connectionCode, discovery;
 const terminal = (a) => ['Concluído','Cancelado'].includes(a.status);
 function fail(status, message, data = {}) { throw Object.assign(new Error(message), { status, data }); }
 function required(test, message) { if (!test) fail(400, message); }
@@ -454,7 +456,7 @@ const serve = async(req,res) => {
   res.setHeader('Cache-Control','no-store');
   if (!['GET','POST'].includes(req.method)) fail(405,'Método não permitido.');
   if (req.method === 'POST' && (req.headers['sec-fetch-site'] === 'cross-site' || (req.headers.origin && req.headers.origin !== (tls?'https://':'http://')+req.headers.host))) fail(403,'Origem inválida.');
-  if (path === '/api/health' && req.method === 'GET') return out(res,{ product:'Agenda Alldev',setup:!one('SELECT 1 FROM users LIMIT 1'), secure:Boolean(tls) });
+  if (path === '/api/health' && req.method === 'GET') return out(res,{ product:'Agenda Alldev',setup:!one('SELECT 1 FROM users LIMIT 1'), secure:Boolean(tls),connectionCode:loopback(ip)?connectionCode:undefined });
   if (path === '/api/setup' && req.method === 'POST') {
     if (!loopback(ip)) fail(403,'Crie o administrador no computador servidor.');
     const d = await body(req);
@@ -489,7 +491,10 @@ const serve = async(req,res) => {
       run('DELETE FROM sessions WHERE id=?',hid(token));
       cookie(res,'',0); return out(res,{ ok:true });
     }
-    if (path === '/api/state' && req.method === 'GET') return out(res,{ ...state(u), canShutdown:u.role==='admin' && loopback(ip) });
+    if (path === '/api/state' && req.method === 'GET') {
+      const localAdmin=u.role==='admin' && loopback(ip);
+      return out(res,{ ...state(u),canShutdown:localAdmin,connectionCode:localAdmin?connectionCode:undefined });
+    }
     if (path === '/api/shutdown' && req.method === 'POST') {
       admin(u);
       if (!loopback(ip)) fail(403,'Encerre a Agenda no computador servidor.');
@@ -578,6 +583,7 @@ async function shutdown() {
   if (stopping) return;
   stopping = true;
   clearInterval(loop);
+  discovery?.close();
   for (const res of clients.keys()) res.end();
   try {
     await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
@@ -598,7 +604,33 @@ let listenersReady=0;
 servers.forEach((server,index) => {
   const address=hosts[index];
   server.listen(port,address,()=>{
-    if (++listenersReady===servers.length && process.env.ALLDEV_LOCAL_CONTROL==='1') publishLocalControl();
+    if (++listenersReady===servers.length) {
+      if (process.env.ALLDEV_LOCAL_CONTROL==='1') publishLocalControl();
+      if (networkAddress) prepareDiscovery();
+    }
     console.log('Agenda Alldev · '+(tls?'https':'http')+'://'+address+':'+server.address().port);
   });
 });
+
+function prepareDiscovery() {
+  try {
+    const id='lanConnectionPrivateKey';
+    if (!sys(id)) run('INSERT OR IGNORE INTO system_settings VALUES (?,?)',id,createConnectionKey());
+    const identity=connectionIdentity(sys(id));
+    discovery=startNetworkDiscovery({
+      identity,address:networkAddress,port:servers[1].address().port,
+      certificate:readFileSync(join(dir,'agenda-publico.cer')),
+      ready:()=>{
+        connectionCode=identity.code;
+        console.log('Código de conexão da Agenda Alldev: '+identity.code);
+      },
+      failed:error=>{
+        connectionCode=undefined;
+        discovery=undefined;
+        console.error('Descoberta da Agenda:',error.message);
+      },
+    });
+  } catch (error) {
+    console.error('Descoberta da Agenda:',error.message);
+  }
+}

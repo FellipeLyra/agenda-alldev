@@ -18,6 +18,14 @@ try {
     if (!$Atual) {
         New-NetFirewallRule -Name $Regra -DisplayName "Agenda Alldev - Ethernet ($IPv4)" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 41777 -LocalAddress $IPv4 -RemoteAddress "$($Rede -join '.')/$($IP.PrefixLength)" -InterfaceAlias $Adaptador.Name -Profile Private,Domain -Program $Runtime | Out-Null
     }
+    $Descoberta = 'AgendaAlldev-Descoberta-' + $IPv4
+    if (!(Get-NetFirewallRule -Name $Descoberta -ErrorAction SilentlyContinue)) {
+        $Broadcast = for ($i = 0; $i -lt 4; $i++) {
+            $Bits = [Math]::Max(0,[Math]::Min(8,$IP.PrefixLength-8*$i))
+            [int]$Rede[$i] -bor [int]([Math]::Pow(2,8-$Bits)-1)
+        }
+        New-NetFirewallRule -Name $Descoberta -DisplayName "Agenda Alldev - Codigo de conexao ($IPv4)" -Direction Inbound -Action Allow -Protocol UDP -LocalPort 41778 -LocalAddress @($IPv4,($Broadcast -join '.'),'255.255.255.255') -RemoteAddress "$($Rede -join '.')/$($IP.PrefixLength)" -InterfaceAlias $Adaptador.Name -Profile Private,Domain -Program $Runtime | Out-Null
+    }
 } catch {
     Add-Type -AssemblyName System.Windows.Forms
     [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'Agenda Alldev') | Out-Null

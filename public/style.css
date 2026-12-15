@@ -260,6 +260,10 @@ legend {font-size:.78rem;font-weight:650}
 .event-menu button:hover {background:var(--soft)}
 .event-menu button:last-child {border-top:1px solid var(--line)}
 .danger-text {color:var(--danger)}
+.connection-value {margin:14px 0}
+.connection-value input {font-family:monospace;font-size:1.1rem}
+.header-actions .connection-code span {font-variant-numeric:tabular-nums}
+@media(max-width:950px) {.header-actions .connection-code span {display:none}}
 #toasts {display:grid;gap:5px;position:fixed;bottom:13px;right:13px;z-index:30;pointer-events:none;max-width:calc(100vw - 25px)}
 .toast {display:flex;align-items:center;gap:7px;background:var(--surface);padding:8px 11px;border:1px solid var(--line);border-left:3px solid var(--success);border-radius:8px;box-shadow:var(--shadow);font-size:.84rem;animation:emerge .17s ease-out;pointer-events:auto}
 .toast.error {border-left-color:var(--danger)}

@@ -221,6 +221,7 @@ function header() {
   return '<header class="topbar">'+iconButton('mobile','menu','Abrir menu','class="mobile-toggle"')+'<div class="welcome"><h1>'+
     esc(page==='agenda' ? greet+', '+state.me.name.split(' ')[0]+'!' : routeName())+(page==='agenda'?' <span class="wave" aria-hidden="true">👋</span>':'')+'</h1><p>'+esc(descriptions[page] || 'Organize seus atendimentos, reuniões e compromissos.')+'</p></div>'+
     '<div class="header-actions"><button class="search-box" data-action="search">'+icon('search',19)+'<span>Buscar atendimentos, clientes ou compromissos…</span><kbd>Ctrl K</kbd></button>'+
+    (state.connectionCode&&net==='Conectado'?'<button class="secondary connection-code" data-action="connection-code" title="Código do servidor" aria-label="Código do servidor">'+icon('network',18)+'<span>'+esc(state.connectionCode.match(/.{1,4}/g).join(' '))+'</span></button>':'')+
     '<button class="icon-btn bell" data-action="notifications" aria-label="Notificações" title="Notificações">'+icon('bell',22)+(state.notifications.some(n=>!n.seen)?'<i></i>':'')+'</button>'+
     (page==='agenda'?iconButton('panel','panel',hideSide?'Mostrar painel':'Recolher painel','aria-pressed="'+!hideSide+'"'):'')+'</div></header>';
 }
@@ -448,6 +449,7 @@ function settingsPage() {
       '<section class="settings-card"><div class="settings-title"><h2>Categorias</h2>'+button('category','Nova categoria','plus')+'</div>'+
       state.categories.map(c=>'<button class="setting-row" data-action="category"'+idAttr(c.id)+'><span class="category-dot" style="background:'+c.color+'"></span><strong>'+esc(c.name)+'</strong>'+icon('edit',15)+'</button>').join('')+'</section>'+
       '<section class="settings-card"><h2>Servidor e backup</h2><p>Os backups incluem o banco de dados, os anexos e as preferências.</p><div class="button-row">'+button('backup','Criar backup','download','primary')+button('system','Configurar servidor','settings')+
+      (state.connectionCode && net==='Conectado' ? button('connection-code','Código do servidor','network') : '')+
       (state.canShutdown ? button('shutdown','Encerrar servidor','','secondary danger-text',net==='Conectado'?'':'disabled') : '')+'</div></section>':'')+'</div>';
 }
 
@@ -723,6 +725,23 @@ async function action(element,event) {
     case 'user': return profileForm(state.users.find(u=>u.id===id));
     case 'category': return categoryForm(state.categories.find(c=>c.id===id));
     case 'system': return systemForm();
+    case 'connection-code': {
+      const readable=state.connectionCode.match(/.{1,4}/g).join(' ');
+      return openModal('Código do servidor','<p>Envie este código ao colega. Ele pode colar no instalador em Conectar a um servidor existente.</p>'+
+        '<label class="connection-value">Código fixo<input id="server-code" readonly value="'+esc(readable)+'"></label>'+
+        '<div class="button-row">'+button('copy-connection-code','Copiar código','copy','primary')+'</div>');
+    }
+    case 'copy-connection-code':
+      try {
+        await navigator.clipboard.writeText(modal.querySelector('#server-code').value);
+        announce('Código copiado.');
+      } catch {
+        const field=modal.querySelector('#server-code');
+        field.focus();
+        field.select();
+        announce('Use Ctrl+C para copiar o código.');
+      }
+      return;
     case 'shutdown':
       return openModal('Encerrar servidor','<p>A Agenda ficará offline para a equipe. Para voltar, abra o atalho Agenda Alldev - Servidor neste computador.</p>'+
         '<div class="button-row">'+button('close','Cancelar')+button('confirm-shutdown','Encerrar servidor','','secondary danger-text')+'</div>');

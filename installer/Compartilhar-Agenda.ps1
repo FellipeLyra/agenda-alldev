@@ -5,11 +5,44 @@ $Dados = Join-Path $Pasta 'dados'
 $Config = Join-Path $Dados 'servidor.json'
 $Certificado = Join-Path $Dados 'agenda-publico.cer'
 $Porta = 41777
-$Desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
-$Convite = Join-Path $Desktop 'Convite-Agenda-Alldev.agenda-alldev'
 $Configurando = $false
 function Avisar([string]$Mensagem) {
     [System.Windows.Forms.MessageBox]::Show($Mensagem,'Agenda Alldev') | Out-Null
+}
+function Liberar-Descoberta([string]$IPv4) {
+    if ((Get-NetFirewallRule -Name "AgendaAlldev-Ethernet-$IPv4" -ErrorAction SilentlyContinue) -and
+        (Get-NetFirewallRule -Name "AgendaAlldev-Descoberta-$IPv4" -ErrorAction SilentlyContinue)) { return }
+    $PowerShell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $Firewall = Join-Path $PSScriptRoot 'Liberar-Ethernet.ps1'
+    $Entrada = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Firewall + '" -IPv4 ' + $IPv4
+    $Processo = Start-Process -FilePath $PowerShell -ArgumentList $Entrada -Verb RunAs -PassThru -Wait
+    if ($Processo.ExitCode -ne 0) { throw 'O Windows nao liberou a conexao da Agenda.' }
+}
+function Mostrar-Codigo([string]$Codigo) {
+    $Janela = New-Object Windows.Forms.Form
+    $Janela.Text = 'Agenda Alldev na rede'
+    $Janela.StartPosition = 'CenterScreen'
+    $Janela.ClientSize = [Drawing.Size]::new(455,155)
+    $Titulo = New-Object Windows.Forms.Label
+    $Titulo.SetBounds(16,14,424,28)
+    $Titulo.Text = 'Envie este codigo para quem vai se conectar.'
+    $Campo = New-Object Windows.Forms.TextBox
+    $Campo.SetBounds(16,48,422,32)
+    $Campo.ReadOnly = $true
+    $Campo.Font = [Drawing.Font]::new('Consolas',14)
+    $Campo.Text = ($Codigo -replace '(.{4})(?=.)','$1 ')
+    $Copiar = New-Object Windows.Forms.Button
+    $Copiar.SetBounds(16,104,125,34)
+    $Copiar.Text = 'Copiar codigo'
+    $Copiar.Add_Click({ [Windows.Forms.Clipboard]::SetText($Campo.Text); $Copiar.Text='Copiado' })
+    $Abrir = New-Object Windows.Forms.Button
+    $Abrir.SetBounds(310,104,128,34)
+    $Abrir.Text = 'Abrir Agenda'
+    $Abrir.DialogResult = 'OK'
+    $Janela.Controls.AddRange(@($Titulo,$Campo,$Copiar,$Abrir))
+    $Janela.AcceptButton = $Abrir
+    try { return ($Janela.ShowDialog() -eq 'OK') }
+    finally { $Janela.Dispose() }
 }
 function Encerrar-ServidorAtivo {
     $Portas = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
@@ -77,19 +110,16 @@ try {
         $Aceite = [System.Windows.Forms.MessageBox]::Show("Compartilhar a Agenda somente na Ethernet $($Alvo.InterfaceAlias) ($IPv4)? A Agenda sera reiniciada. O Windows pedira permissao para liberar a porta local e confiar no certificado.",'Agenda Alldev','OKCancel','Question')
         if ($Aceite -ne 'OK') { return }
         $Configurando = $true
-        $PowerShell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $Firewall = Join-Path $PSScriptRoot 'Liberar-Ethernet.ps1'
-        $Entrada = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Firewall + '" -IPv4 ' + $IPv4
-        $Processo = Start-Process -FilePath $PowerShell -ArgumentList $Entrada -Verb RunAs -PassThru -Wait
-        if ($Processo.ExitCode -ne 0) { throw 'O Windows nao liberou a porta da Agenda.' }
+        Liberar-Descoberta $IPv4
         Encerrar-ServidorAtivo
         & (Join-Path $PSScriptRoot 'Configurar-Rede.ps1') -NomeServidor $env:COMPUTERNAME -EnderecoIP $IPv4 -Porta $Porta -RedeGuiada
     }
     $Atual = Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json
     $Porta = $Atual.port
     if (!(Get-NetIPAddress -AddressFamily IPv4 -IPAddress $IPv4 -ErrorAction SilentlyContinue)) {
-        throw "O servidor nao esta mais no endereco $IPv4. Use um IP reservado no roteador e atualize a configuracao antes de emitir outro convite."
+        throw "O servidor nao esta mais no endereco $IPv4. Use um IP reservado no roteador e atualize a configuracao de rede."
     }
+    if (!$Configurando) { Liberar-Descoberta $IPv4 }
     $Publico = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 -ArgumentList $Certificado
     $Confiavel = "Cert:\CurrentUser\Root\$($Publico.Thumbprint)"
     if (!(Test-Path -LiteralPath $Confiavel)) {
@@ -103,18 +133,12 @@ try {
     do {
         try {
             $Saude = Invoke-RestMethod -UseBasicParsing -Uri "$Endereco/api/health" -TimeoutSec 2
-            $Pronto = $Saude.product -eq 'Agenda Alldev' -and $Saude.secure
+            $Local = Invoke-RestMethod -UseBasicParsing -Uri "https://localhost:$Porta/api/health" -TimeoutSec 2
+            $Pronto = $Saude.product -eq 'Agenda Alldev' -and $Saude.secure -and $Local.connectionCode -match '^[0-9]{20}$'
         } catch { Start-Sleep -Milliseconds 200 }
     } until ($Pronto -or [DateTime]::UtcNow -ge $Limite)
     if (!$Pronto) { throw "O servidor ainda nao respondeu em $Endereco. Verifique servidor-erros.log na pasta da Agenda." }
-    @{
-        product = 'Agenda Alldev'
-        version = 1
-        url = $Endereco
-        certificate = [Convert]::ToBase64String([IO.File]::ReadAllBytes($Certificado))
-    } | ConvertTo-Json | Set-Content -LiteralPath $Convite -Encoding UTF8
-    Avisar "A Agenda esta na rede em $Endereco. O convite foi salvo na Area de Trabalho. Envie o convite e o instalador ao colega. Ele escolhe Conectar e Abrir convite."
-    Start-Process "https://localhost:$Porta"
+    if (Mostrar-Codigo $Local.connectionCode) { Start-Process "https://localhost:$Porta" }
 } catch {
     $Mensagem = $_.Exception.Message
     if ($Configurando -and !(Test-Path -LiteralPath $Config)) {

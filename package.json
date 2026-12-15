@@ -1,12 +1,12 @@
 {
   "name": "agenda-alldev",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=26" },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test test/calendar.test.mjs test/agenda.test.mjs test/tls.test.mjs",
+    "test": "node --test test/calendar.test.mjs test/agenda.test.mjs test/tls.test.mjs test/discovery.test.mjs",
     "test:browser": "node test/browser.mjs"
   }
 }
