@@ -20,11 +20,13 @@ foreach ($Name in 'package.json','server.mjs','schema.sql','maintenance.mjs','RE
     Copy-Item -LiteralPath (Join-Path $Source $Name) -Destination $Payload -Recurse
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Start-Agenda.ps1') -Destination $Payload
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Configurar-Rede.ps1') -Destination (Join-Path $Payload 'installer')
+foreach ($Name in 'Configurar-Rede.ps1','Compartilhar-Agenda.ps1','Liberar-Ethernet.ps1') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $Name) -Destination (Join-Path $Payload 'installer')
+}
 Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $Payload 'runtime/node.exe')
 Copy-Item -LiteralPath $NodeLicense -Destination (Join-Path $Payload 'runtime/LICENSE.txt')
 Compress-Archive -Path (Join-Path $Payload '*') -DestinationPath $Zip -CompressionLevel Optimal
 $Compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-& $Compiler '/nologo' '/target:winexe' '/platform:x64' '/codepage:65001' '/optimize+' "/out:$OutputFile" "/resource:$Zip,agenda.zip" '/r:System.IO.Compression.dll' '/r:System.IO.Compression.FileSystem.dll' '/r:Microsoft.CSharp.dll' (Join-Path $PSScriptRoot 'WindowsInstaller.cs')
+& $Compiler '/nologo' '/target:winexe' '/platform:x64' '/codepage:65001' '/optimize+' "/out:$OutputFile" "/resource:$Zip,agenda.zip" '/r:System.IO.Compression.dll' '/r:System.IO.Compression.FileSystem.dll' '/r:System.Web.Extensions.dll' '/r:Microsoft.CSharp.dll' (Join-Path $PSScriptRoot 'WindowsInstaller.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o instalador.' }
 Get-Item -LiteralPath $OutputFile

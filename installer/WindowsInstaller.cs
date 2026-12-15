@@ -3,8 +3,12 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Net;
+using System.Net.Security;
 using System.Reflection;
+using System.Security.Cryptography.X509Certificates;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 internal static class WindowsInstaller
@@ -59,14 +63,72 @@ internal static class WindowsInstaller
         link.Save();
     }
 
+    private sealed class NetworkInvite
+    {
+        internal string Address { get; private set; }
+        internal X509Certificate2 Certificate { get; private set; }
+
+        internal static NetworkInvite Read(string path)
+        {
+            if (new FileInfo(path).Length > 32768)
+                throw new InvalidDataException("Arquivo de convite inválido.");
+            var values = new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,object>>(File.ReadAllText(path));
+            object product, version, url, encoded;
+            Uri address;
+            IPAddress ip;
+            if (values == null || !values.TryGetValue("product",out product) || !Equals(product,Product) ||
+                !values.TryGetValue("version",out version) || !Equals(version,1) ||
+                !values.TryGetValue("url",out url) || !Uri.TryCreate(url as string,UriKind.Absolute,out address) ||
+                address.Scheme != "https" || address.UserInfo.Length != 0 || address.AbsolutePath != "/" ||
+                address.Query.Length != 0 || address.Fragment.Length != 0 ||
+                !IPAddress.TryParse(address.Host,out ip) || !IsPrivateIPv4(ip) ||
+                !values.TryGetValue("certificate",out encoded) || !(encoded is string))
+                throw new InvalidDataException("Use um convite gerado pelo servidor da Agenda Alldev.");
+            byte[] bytes = Convert.FromBase64String((string)encoded);
+            if (X509Certificate2.GetCertContentType(bytes) != X509ContentType.Cert)
+                throw new InvalidDataException("O convite deve conter somente o certificado público.");
+            var certificate = new X509Certificate2(bytes);
+            var constraints = certificate.Extensions.OfType<X509BasicConstraintsExtension>().FirstOrDefault();
+            var usages = certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
+            if (constraints == null || constraints.CertificateAuthority || certificate.HasPrivateKey ||
+                certificate.NotBefore > DateTime.Now || certificate.NotAfter < DateTime.Now ||
+                !certificate.SubjectName.RawData.SequenceEqual(certificate.IssuerName.RawData) ||
+                usages == null || !usages.EnhancedKeyUsages.Cast<System.Security.Cryptography.Oid>().Any(usage => usage.Value == "1.3.6.1.5.5.7.3.1"))
+            {
+                certificate.Dispose();
+                throw new InvalidDataException("O certificado do convite é inválido ou está vencido.");
+            }
+            return new NetworkInvite { Address = address.GetLeftPart(UriPartial.Authority), Certificate = certificate };
+        }
+
+        private static bool IsPrivateIPv4(IPAddress address)
+        {
+            byte[] ip = address.GetAddressBytes();
+            return ip.Length == 4 && (ip[0] == 10 ||
+                (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) || (ip[0] == 192 && ip[1] == 168));
+        }
+
+        internal void TrustCertificate()
+        {
+            using (var store = new X509Store(StoreName.Root,StoreLocation.CurrentUser))
+            {
+                store.Open(OpenFlags.ReadWrite);
+                if (store.Certificates.Find(X509FindType.FindByThumbprint,Certificate.Thumbprint,false).Count == 0)
+                    store.Add(Certificate);
+            }
+        }
+    }
+
     private sealed class SetupForm : Form
     {
         private readonly RadioButton server;
         private readonly RadioButton client;
         private readonly TextBox url;
         private readonly CheckBox startup;
+        private readonly CheckBox share;
         private readonly Button install;
         private readonly Label status;
+        private NetworkInvite invitation;
 
         internal SetupForm()
         {
@@ -74,7 +136,7 @@ internal static class WindowsInstaller
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
-            ClientSize = new Size(525, 344);
+            ClientSize = new Size(525, 365);
             Font = new Font("Segoe UI", 10);
             BackColor = Color.White;
             var title = new Label { Text = Product, Font = new Font("Segoe UI", 22, FontStyle.Bold),
@@ -82,21 +144,46 @@ internal static class WindowsInstaller
             var intro = new Label { Text = "Como deseja usar a Agenda neste computador?", AutoSize = true, Location = new Point(27,59) };
             server = new RadioButton { Text = "Configurar este computador como servidor", AutoSize = true, Location = new Point(28,95), Checked = true };
             client = new RadioButton { Text = "Conectar a um servidor existente", AutoSize = true, Location = new Point(28,128) };
-            url = new TextBox { Location = new Point(49,157), Width = 365, Enabled = false, AccessibleName = "Endereço do servidor" };
+            url = new TextBox { Location = new Point(49,157), Width = 270, Enabled = false, AccessibleName = "Endereço do servidor" };
             url.Text = "https://";
             var test = new Button { Text = "Testar", Location = new Point(423,156), Width = 65, Enabled = false };
+            var inviteButton = new Button { Text = "Abrir convite", Location = new Point(324,156), Width = 95, Enabled = false };
             startup = new CheckBox { Text = "Iniciar servidor ao entrar no Windows", AutoSize = true, Location = new Point(28,194) };
-            var help = new Label { AutoSize = false, Size = new Size(470,38), Location = new Point(28,223),
-                Text = "A primeira conta é criada no navegador. Para habilitar a rede, consulte o guia de instalação." };
-            status = new Label { AutoSize = false, Size = new Size(365,45), Location = new Point(28,281), ForeColor = Color.FromArgb(61,75,103) };
-            install = new Button { Text = "Instalar", Location = new Point(385,279), Width = 105, Height = 34,
+            share = new CheckBox { Text = "Configurar a rede cabeada agora", AutoSize = true, Location = new Point(28,222) };
+            var help = new Label { AutoSize = false, Size = new Size(470,38), Location = new Point(28,252),
+                Text = "Marque a opção de rede para gerar o convite para os outros computadores. A primeira conta é criada no navegador." };
+            status = new Label { AutoSize = false, Size = new Size(345,46), Location = new Point(28,303), ForeColor = Color.FromArgb(61,75,103) };
+            install = new Button { Text = "Instalar", Location = new Point(385,301), Width = 105, Height = 34,
                 FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(0,102,255), ForeColor = Color.White };
             server.CheckedChanged += delegate {
                 url.Enabled = client.Checked;
                 test.Enabled = client.Checked;
-                startup.Enabled = server.Checked;
-                help.Text = server.Checked ? "A primeira conta é criada no navegador. Para habilitar a rede, consulte o guia de instalação." :
-                    "Use o endereço HTTPS fornecido pelo administrador. Testar verifica a conexão e o certificado.";
+                inviteButton.Enabled = client.Checked;
+                startup.Visible = share.Visible = server.Checked;
+                install.Text = server.Checked ? "Instalar" : "Conectar";
+                help.Text = server.Checked ? "Marque a opção de rede para gerar o convite para os outros computadores. A primeira conta é criada no navegador." :
+                    "Abra o convite que você recebeu de quem instalou o servidor ou informe um endereço HTTPS já confiável.";
+            };
+            inviteButton.Click += delegate {
+                using (var picker = new OpenFileDialog { Title = "Abrir convite da Agenda Alldev", Filter = "Convite Agenda Alldev (*.agenda-alldev)|*.agenda-alldev" })
+                {
+                    if (picker.ShowDialog(this) != DialogResult.OK) return;
+                    try
+                    {
+                        var loaded = NetworkInvite.Read(picker.FileName);
+                        url.Text = loaded.Address;
+                        invitation = loaded;
+                        status.Text = "Convite carregado. Clique em Conectar.";
+                    }
+                    catch (Exception error) { status.Text = error.Message; }
+                }
+            };
+            url.TextChanged += delegate {
+                if (invitation != null && url.Text != invitation.Address)
+                {
+                    invitation.Certificate.Dispose();
+                    invitation = null;
+                }
             };
             test.Click += async delegate {
                 test.Enabled = false;
@@ -104,7 +191,8 @@ internal static class WindowsInstaller
                 {
                     string address = ClientUrl();
                     status.Text = "Verificando servidor…";
-                    await System.Threading.Tasks.Task.Run(() => CheckServer(address));
+                    var certificate = invitation == null ? null : invitation.Certificate.RawData;
+                    await System.Threading.Tasks.Task.Run(() => CheckServer(address,certificate));
                     status.Text = "Servidor Agenda Alldev encontrado.";
                 }
                 catch (Exception error) { status.Text = error.Message; }
@@ -112,7 +200,7 @@ internal static class WindowsInstaller
             };
             install.Click += Install;
             AcceptButton = install;
-            Controls.AddRange(new Control[] { title,intro,server,client,url,test,startup,help,status,install });
+            Controls.AddRange(new Control[] { title,intro,server,client,url,inviteButton,test,startup,share,help,status,install });
         }
 
         private string ClientUrl()
@@ -124,13 +212,18 @@ internal static class WindowsInstaller
             return address.GetLeftPart(UriPartial.Authority);
         }
 
-        private static void CheckServer(string address)
+        private static void CheckServer(string address, byte[] certificate = null)
         {
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             var request = (HttpWebRequest)WebRequest.Create(address + "/api/health");
             request.Timeout = 6000;
             request.ReadWriteTimeout = 6000;
             request.AllowAutoRedirect = false;
+            request.Proxy = null;
+            if (certificate != null)
+                request.ServerCertificateValidationCallback = (_,presented,chain,errors) =>
+                    presented != null && (errors & ~SslPolicyErrors.RemoteCertificateChainErrors) == SslPolicyErrors.None &&
+                    presented.GetRawCertData().SequenceEqual(certificate);
             using (var response = (HttpWebResponse)request.GetResponse())
             using (var reader = new StreamReader(response.GetResponseStream()))
             {
@@ -144,6 +237,7 @@ internal static class WindowsInstaller
         private async void Install(object sender, EventArgs args)
         {
             install.Enabled = false;
+            url.Enabled = false;
             status.Text = "Instalando…";
             try
             {
@@ -159,14 +253,28 @@ internal static class WindowsInstaller
                     string cmd = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Path.Combine(App, "Start-Agenda.ps1") + "\"";
                     Shortcut(Path.Combine(desktop,link),shell,cmd);
                     Shortcut(Path.Combine(programs,link),shell,cmd);
+                    string network = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Path.Combine(App, "installer", "Compartilhar-Agenda.ps1") + "\"";
+                    string networkLink = Product + " - Compartilhar na rede.lnk";
+                    Shortcut(Path.Combine(desktop,networkLink),shell,network);
+                    Shortcut(Path.Combine(programs,networkLink),shell,network);
                     string autostart = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),link);
                     if (startup.Checked) Shortcut(autostart,shell,cmd+" -SemNavegador");
                     else if (File.Exists(autostart)) File.Delete(autostart);
-                    Process.Start(new ProcessStartInfo(shell,cmd) { WindowStyle = ProcessWindowStyle.Hidden });
+                    Process.Start(new ProcessStartInfo(shell,share.Checked ? network : cmd) { WindowStyle = ProcessWindowStyle.Hidden });
                 }
                 else
                 {
                     string address = ClientUrl();
+                    var selected = invitation;
+                    var certificate = selected == null ? null : selected.Certificate.RawData;
+                    await System.Threading.Tasks.Task.Run(() => CheckServer(address,certificate));
+                    if (selected != null)
+                    {
+                        if (MessageBox.Show("Confie neste certificado somente se recebeu o convite de quem instalou a Agenda em " + address + ".",Product,
+                            MessageBoxButtons.OKCancel,MessageBoxIcon.Question) != DialogResult.OK) return;
+                        selected.TrustCertificate();
+                        await System.Threading.Tasks.Task.Run(() => CheckServer(address));
+                    }
                     string contents = "[InternetShortcut]\r\nURL="+address+"\r\n";
                     File.WriteAllText(Path.Combine(desktop,Product+".url"), contents);
                     File.WriteAllText(Path.Combine(programs,Product+".url"), contents);
@@ -176,7 +284,14 @@ internal static class WindowsInstaller
                     MessageBoxButtons.OK,MessageBoxIcon.Information);
                 Close();
             }
-            catch (Exception error) { status.Text = error.Message; install.Enabled = true; }
+            catch (Exception error) { status.Text = error.Message; }
+            finally {
+                if (!IsDisposed)
+                {
+                    install.Enabled = true;
+                    url.Enabled = client.Checked;
+                }
+            }
         }
     }
 }

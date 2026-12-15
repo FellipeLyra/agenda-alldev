@@ -35,3 +35,11 @@ Em **Configurações**, ajuste a jornada, os dias úteis, o almoço, a duração
 ## Quando o servidor fica offline
 
 O rodapé mostra o estado da conexão. As alterações pessoais permitidas ficam salvas neste navegador e serão enviadas quando a rede voltar. Clique no indicador de conexão para ver a fila. Se houver conflito, confira o valor local e a versão do servidor antes de **Aplicar alteração revisada** ou **Descartar**. Preserve o perfil do navegador até concluir a sincronização.
+
+## Encerrar o servidor
+
+No computador servidor, abra a Agenda pelo atalho **Agenda Alldev - Servidor** e entre como administrador. Em **Configurações → Servidor e backup**, clique em **Encerrar servidor** e confirme. A equipe fica offline enquanto o servidor estiver parado. Para iniciá-lo novamente, abra o mesmo atalho.
+
+## Conectar outro computador da rede cabeada
+
+No computador servidor, encerre a Agenda e abra o atalho **Agenda Alldev - Compartilhar na rede**. Envie o convite gerado ao colega junto com o instalador. No computador do colega, abra o instalador, selecione **Conectar a um servidor existente → Abrir convite** e clique em **Conectar**. Entre no navegador com a conta de colaborador criada pelo administrador.

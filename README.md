@@ -6,13 +6,13 @@ Agenda interna em português para atendimentos, reuniões, compromissos e contin
 
 | Recurso | Link |
 | --- | --- |
-| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.0.0/Agenda-Alldev-Instalador-x64.exe) |
+| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.1.0/Agenda-Alldev-Instalador-x64.exe) |
 | Manual de uso | [Abrir o manual](MANUAL.md) |
 | Instalação no Windows | [Ver instruções](#instalar-no-windows) |
-| Configuração da rede local | [Configurar HTTPS e acesso da equipe](#habilitar-acesso-pela-rede-local) |
+| Rede cabeada em poucos cliques | [Configurar HTTPS e acesso da equipe](#habilitar-acesso-pela-rede-local) |
 | Backup e recuperação | [Configurar backup e restaurar dados](#backup-e-recuperação) |
-| Código-fonte | [Baixar ZIP da versão 1.0.0](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.0.0.zip) |
-| Versão 1.0.0 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.0.0) |
+| Código-fonte | [Baixar ZIP da versão 1.1.0](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.1.0.zip) |
+| Versão 1.1.0 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.1.0) |
 
 ## Instalar no Windows
 
@@ -26,9 +26,19 @@ A instalação por usuário fica em **%LOCALAPPDATA%\Agenda Alldev**. O subdiret
 
 ### Habilitar acesso pela rede local
 
+#### Usar um convite na rede cabeada
+
+1. **No servidor**, marque **Configurar a rede cabeada agora** ao instalar. Se a Agenda já estiver instalada e rodando, encerre-a em **Configurações → Servidor e backup → Encerrar servidor** e abra **Agenda Alldev - Compartilhar na rede** na Área de Trabalho.
+2. Confirme a Ethernet indicada pelo assistente e aprove as solicitações do Windows para a porta e o certificado. O assistente inicia a Agenda e grava **Convite-Agenda-Alldev.agenda-alldev** na Área de Trabalho. Envie esse convite e o instalador ao colega. O convite contém o endereço e o certificado público do servidor.
+3. **No outro PC**, execute o instalador, selecione **Conectar a um servidor existente → Abrir convite**, escolha o arquivo e clique em **Conectar**. Confie no certificado se você recebeu o convite diretamente de quem configurou o servidor. O navegador abre a Agenda e o atalho fica disponível para os próximos acessos.
+
+O assistente usa a porta 41777 na Ethernet com endereço IPv4 privado e perfil **Privado** ou **Domínio**. Para manter os convites válidos, reserve o IP do servidor no roteador ou DHCP. Para servidores com certificados internos já confiáveis, informe diretamente o endereço HTTPS ao instalar o cliente.
+
+#### Configuração manual
+
 O servidor só aceita conexões externas ao próprio computador com TLS configurado. Defina um nome de host resolvível na rede ou um endereço reservado no DHCP para que o endereço permaneça estável. A versão atual usa conexão manual por endereço, IP e porta.
 
-1. Encerre a Agenda no servidor. No Gerenciador de Tarefas, identifique o processo **node.exe** da Agenda pela coluna **Linha de comando** ou use o PID mostrado por Get-NetTCPConnection -LocalPort 41777 -State Listen. Em uma execução feita com npm start, use Ctrl+C na janela do servidor.
+1. No computador servidor, entre como administrador e use **Configurações → Servidor e backup → Encerrar servidor**. A opção aparece ao abrir a Agenda pelo endereço local do computador, como **http://127.0.0.1:41777**. Em uma execução feita com **npm start**, também é possível usar Ctrl+C no terminal.
 2. Se sua empresa já tem uma autoridade certificadora interna, solicite um certificado de servidor com o nome de rede e o SAN correspondente ao endereço usado pelos clientes. Inclua **localhost** no SAN se for usar o atalho padrão do computador servidor. Coloque os arquivos PEM no diretório **dados** e crie **servidor.json** nesse mesmo diretório. Também há suporte a PFX.
 
     ~~~json

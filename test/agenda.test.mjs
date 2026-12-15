@@ -23,7 +23,7 @@ async function launch(dir,port='0') {
     instance.once('error',reject);
     instance.once('exit',()=>reject(new Error('Servidor encerrado: '+stderr)));
   });
-  return { origin, async stop(){ if(instance.exitCode!==null||instance.signalCode!==null)return;instance.kill();await once(instance,'exit'); } };
+  return { origin, exited:once(instance,'exit'), async stop(){ if(instance.exitCode!==null||instance.signalCode!==null)return;instance.kill();await once(instance,'exit'); } };
 }
 function client(origin) {
   let cookie='';
@@ -61,6 +61,8 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     assert.equal(member.id,id);
     assert.equal((await joao.operation('category',{name:'Admin apenas',color:'#0066ff'})).status,403);
     assert.equal((await joao.call('backup',{})).status,403);
+    assert.equal((await joao.ok('state')).canShutdown,false);
+    assert.equal((await joao.call('shutdown',{})).status,403);
   });
 
   await t.test('separação das agendas, privacidade e conflito',async()=>{
@@ -178,5 +180,17 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     await fellipe.login('fellipe');
     assert.equal(appointment(await fellipe.ok('state'),later),undefined);
     assert.ok(appointment(await fellipe.ok('state'),prepared.id));
+  });
+
+  await t.test('administrador local encerra o servidor sem perder os registros',async()=>{
+    assert.equal((await fellipe.ok('state')).canShutdown,true);
+    await joao.login('joao');
+    const events=await joao.events();
+    await fellipe.ok('shutdown',{});
+    assert.match(await events.text(),/event: ready/);
+    assert.deepEqual(await server.exited,[0,null]);
+    const saved=new DatabaseSync(join(dir,'agenda.sqlite'),{readOnly:true});
+    try { assert.ok(saved.prepare('SELECT 1 FROM appointments WHERE id=?').get(prepared.id)); }
+    finally { saved.close(); }
   });
 });

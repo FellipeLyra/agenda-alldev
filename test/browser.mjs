@@ -138,6 +138,16 @@ try{
     await until(()=>evaluate('document.querySelectorAll(".event-card").length>=5'),'Dados da captura não apareceram.');
     await page.screenshot({path:process.env.ALLDEV_SCREENSHOT});
   }
+  await click('[data-action="nav"][data-id="settings"]');
+  await click('[data-action="shutdown"]');
+  await click('dialog .button-row [data-action="close"]');
+  assert.equal((await call('health')).body.product,'Agenda Alldev');
+  await click('[data-action="shutdown"]');
+  const exited=once(server,'exit');
+  await click('[data-action="confirm-shutdown"]');
+  await until(async()=>await text('#dialog-title')==='Servidor encerrado','A confirmação de encerramento não apareceu.');
+  assert.deepEqual(await exited,[0,null]);
+  console.log('✓ O administrador pode cancelar ou confirmar o encerramento da Agenda');
   assert.deepEqual(errors.filter(e=>!e.includes('Failed to fetch')),[]);
 } finally {
   await browser?.close();

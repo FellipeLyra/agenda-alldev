@@ -1,5 +1,6 @@
 import { createServer as http } from 'node:http';
 import { createServer as https } from 'node:https';
+import { isIPv4 } from 'node:net';
 import { argon2Sync, createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync, backup } from 'node:sqlite';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
@@ -50,6 +51,7 @@ const defaults = { start:'08:00', end:'18:00', lunchStart:'12:00', lunchEnd:'13:
 const settings = (id) => ({ ...defaults, ...parse(one('SELECT data FROM user_settings WHERE user_id=?', id)?.data || '{}') });
 const clients = new Map();
 const rates = new Map();
+let stopping = false;
 const terminal = (a) => ['Concluído','Cancelado'].includes(a.status);
 function fail(status, message, data = {}) { throw Object.assign(new Error(message), { status, data }); }
 function required(test, message) { if (!test) fail(400, message); }
@@ -487,7 +489,14 @@ const serve = async(req,res) => {
       run('DELETE FROM sessions WHERE id=?',hid(token));
       cookie(res,'',0); return out(res,{ ok:true });
     }
-    if (path === '/api/state' && req.method === 'GET') return out(res,state(u));
+    if (path === '/api/state' && req.method === 'GET') return out(res,{ ...state(u), canShutdown:u.role==='admin' && loopback(ip) });
+    if (path === '/api/shutdown' && req.method === 'POST') {
+      admin(u);
+      if (!loopback(ip)) fail(403,'Encerre a Agenda no computador servidor.');
+      await body(req);
+      out(res,{ ok:true });
+      return shutdown();
+    }
     if (path === '/api/events' && req.method === 'GET') {
       res.writeHead(200,{ 'Content-Type':'text/event-stream','Connection':'keep-alive','X-Accel-Buffering':'no' });
       res.write('event: ready\ndata: {}\n\n');
@@ -539,11 +548,34 @@ const host = process.env.ALLDEV_HOST || config.host || '127.0.0.1';
 const port = Number(process.env.ALLDEV_PORT ?? config.port ?? 41777);
 if (!tls && !loopback(host) && host !== 'localhost') throw new Error('Para acesso pela rede, configure um certificado no servidor.json.');
 const handle = (req,res) => {
+  if (stopping) return out(res,{ error:'O servidor da Agenda está encerrando.' },503);
   serve(req,res).catch(error => {
     if (!error.status) console.error(error);
     if (res.headersSent) return res.end();
     out(res,{ error:error.status ? error.message : 'Falha interna no servidor.', ...error.data },error.status || 500);
   });
 };
-const server = tls ? https(tls,handle) : http(handle);
-server.listen(port,host,()=>console.log('Agenda Alldev · '+(tls?'https':'http')+'://'+host+':'+server.address().port));
+const networkAddress = process.env.ALLDEV_HOST ? undefined : config.networkAddress;
+if (networkAddress && (!tls || !isIPv4(networkAddress) || loopback(networkAddress))) throw new Error('A rede cabeada exige um IPv4 próprio e HTTPS.');
+const hosts = networkAddress ? ['127.0.0.1',networkAddress] : [host];
+const servers = hosts.map(() => tls ? https(tls,handle) : http(handle));
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  clearInterval(loop);
+  for (const res of clients.keys()) res.end();
+  try {
+    await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
+    await backupInProgress;
+  } catch (error) {
+    console.error('Encerramento:',error.message);
+  } finally {
+    db.close();
+  }
+}
+process.on('SIGINT',shutdown);
+process.on('SIGTERM',shutdown);
+servers.forEach((server,index) => {
+  const address=hosts[index];
+  server.listen(port,address,()=>console.log('Agenda Alldev · '+(tls?'https':'http')+'://'+address+':'+server.address().port));
+});

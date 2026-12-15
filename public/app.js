@@ -447,7 +447,8 @@ function settingsPage() {
       state.users.map(u=>'<button class="setting-row" data-action="user"'+idAttr(u.id)+'><span class="person-mini">'+esc(initials(u.name))+'</span><strong>'+esc(u.name)+'</strong><small>'+esc((u.role==='admin'?'Administrador':'Colaborador')+(u.active?'':' · Inativo'))+'</small>'+icon('edit',15)+'</button>').join('')+'</section>'+
       '<section class="settings-card"><div class="settings-title"><h2>Categorias</h2>'+button('category','Nova categoria','plus')+'</div>'+
       state.categories.map(c=>'<button class="setting-row" data-action="category"'+idAttr(c.id)+'><span class="category-dot" style="background:'+c.color+'"></span><strong>'+esc(c.name)+'</strong>'+icon('edit',15)+'</button>').join('')+'</section>'+
-      '<section class="settings-card"><h2>Servidor e backup</h2><p>Os backups incluem o banco de dados, os anexos e as preferências.</p><div class="button-row">'+button('backup','Criar backup','download','primary')+button('system','Configurar servidor','settings')+'</div></section>':'')+'</div>';
+      '<section class="settings-card"><h2>Servidor e backup</h2><p>Os backups incluem o banco de dados, os anexos e as preferências.</p><div class="button-row">'+button('backup','Criar backup','download','primary')+button('system','Configurar servidor','settings')+
+      (state.canShutdown ? button('shutdown','Encerrar servidor','','secondary danger-text',net==='Conectado'?'':'disabled') : '')+'</div></section>':'')+'</div>';
 }
 
 function openModal(title, body, className='') {
@@ -722,6 +723,20 @@ async function action(element,event) {
     case 'user': return profileForm(state.users.find(u=>u.id===id));
     case 'category': return categoryForm(state.categories.find(c=>c.id===id));
     case 'system': return systemForm();
+    case 'shutdown':
+      return openModal('Encerrar servidor','<p>A Agenda ficará offline para a equipe. Para voltar, abra o atalho Agenda Alldev - Servidor neste computador.</p>'+
+        '<div class="button-row">'+button('close','Cancelar')+button('confirm-shutdown','Encerrar servidor','','secondary danger-text')+'</div>');
+    case 'confirm-shutdown':
+      element.disabled=true;
+      try {
+        await api('shutdown',{});
+        net='Offline';
+        render();
+        return openModal('Servidor encerrado','<p>Para voltar, abra o atalho Agenda Alldev - Servidor neste computador.</p><div class="button-row">'+button('close','Fechar')+'</div>');
+      } catch (error) {
+        element.disabled=false;
+        throw error;
+      }
     case 'backup': {
       const data=await api('backup',{},{ long:true });
       return openModal('Backup criado','<p>Cópia salva no servidor.</p><p class="address">'+esc(data.path)+'</p>');
