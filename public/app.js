@@ -731,8 +731,8 @@ async function action(element,event) {
   switch (act) {
     case 'nav': {
       const fromMenu=sidebarOpen&&matchMedia('(max-width:760px)').matches;
-      const animateSelection=page!==id&&!fromMenu&&!matchMedia('(prefers-reduced-motion:reduce)').matches;
-      const previous=animateSelection?root.querySelector('.nav-selection').getBoundingClientRect():null;
+      const animatePage=page!==id&&!matchMedia('(prefers-reduced-motion:reduce)').matches;
+      const previous=animatePage&&!fromMenu?root.querySelector('.nav-selection').getBoundingClientRect():null;
       sidebarOpen=false;
       page=id;
       if (id==='team'&&team===own()) team=people(own())[0]?.[0]||own();
@@ -740,13 +740,20 @@ async function action(element,event) {
       const current=root.querySelector('.nav-link[aria-current="page"]');
       if (fromMenu) root.querySelector('.topbar [aria-controls="sidebar"]').focus();
       else if (!event.detail) current.focus({preventScroll:true});
+      const transition={duration:320,easing:'cubic-bezier(.22,1,.36,1)'};
+      if (animatePage) {
+        root.querySelector('.app-main > :is(.workspace,.page-surface)').animate([
+          {opacity:.72,transform:'translateY(8px)'},
+          {opacity:1,transform:'none'},
+        ],transition);
+      }
       if (previous?.height) {
         const selection=current.querySelector('.nav-selection');
         const target=selection.getBoundingClientRect();
         selection.animate([
           {transform:'translateY('+(previous.top-target.top)+'px) scaleY('+(previous.height/target.height)+')'},
           {transform:'none'},
-        ],{duration:320,easing:'cubic-bezier(.22,1,.36,1)'});
+        ],transition);
       }
       return;
     }
