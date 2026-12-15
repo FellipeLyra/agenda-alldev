@@ -14,7 +14,7 @@ const empty = { users:[], appointments:[], categories:[], requests:[], notificat
 let state = empty, net = 'Carregando', stream, polling, loginView = '', registrationSent = false, view = 'Dia', page = 'agenda';
 let date = new Date(), mini = new Date(), team = '', compare = false, hideSide = false, inbox = 'Recebidas';
 let filter = {}, sidebarOpen = false, lastNotice, refreshing, syncing = false, activeMenu, resize, clockDay;
-let queue = [], draftKey;
+let queue = [], draftKey, modalMotion;
 const pages = [
   ['agenda','Minha Agenda','calendar'],['team','Agenda da Equipe','users'],['inbox','Caixa de Entrada','inbox'],
   ['work','Atendimentos','headset'],['history','Histórico','history'],['settings','Configurações','settings'],
@@ -58,6 +58,28 @@ const options = (values,current) => values.map(value=>{
 const people = (exclude='') => state.users.filter(u=>u.active && u.id!==exclude).map(u=>[u.id,u.name]);
 const own = () => state.me?.id;
 const routeName = () => pages.find(x=>x[0]===page)?.[1] || 'Minha Agenda';
+function motionTiming() {
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return null;
+  const style=getComputedStyle(document.documentElement);
+  return {duration:parseFloat(style.getPropertyValue('--motion-duration')),easing:style.getPropertyValue('--motion-ease').trim()};
+}
+function enterContent(element,timing=motionTiming(),offset='translateY(8px)') {
+  if (!element || !timing) return;
+  return element.animate([{opacity:.72,transform:offset},{opacity:1,transform:'none'}],timing);
+}
+function moveSelection(selection,previous,timing) {
+  if (!previous?.height) return;
+  const target=selection.getBoundingClientRect();
+  selection.animate([
+    {transform:'translate('+(previous.left-target.left)+'px,'+(previous.top-target.top)+'px) scale('+
+      (previous.width/target.width)+','+(previous.height/target.height)+')'},
+    {transform:'none'},
+  ],timing);
+}
+function tabButton(action,label,active) {
+  return '<button type="button" data-action="'+action+'"'+idAttr(label)+' aria-pressed="'+active+'">'+
+    (active?'<i class="tab-selection" aria-hidden="true"></i>':'')+label+'</button>';
+}
 function announce(message, kind='ok', action) {
   const toast = document.createElement('div');
   toast.className = 'toast '+kind;
@@ -111,6 +133,7 @@ function showNative(list) {
 async function refresh() {
   if (refreshing) return refreshing;
   refreshing = (async() => {
+    const wasSignedIn=Boolean(own());
     try {
       const data = await api('state');
       const changedUser = own() !== data.me.id;
@@ -136,7 +159,10 @@ async function refresh() {
         state=empty; lastNotice=undefined; loginView='login'; net='Conectado';
       } else { announce(error.message,'error'); }
     }
-    if (!resize && !document.querySelector('.event-card.dragging') && !document.activeElement?.matches('#root form input, #root form select, #root form textarea')) render();
+    if (!resize && !document.querySelector('.event-card.dragging') && !document.activeElement?.matches('#root form input, #root form select, #root form textarea')) {
+      const target=own()?'.app-main > :is(.workspace,.page-surface)':'.auth-card';
+      render(wasSignedIn!==Boolean(own())?target:undefined);
+    }
   })();
   try { await refreshing; } finally { refreshing = null; }
   if (own() && net === 'Conectado' && queue.some(x=>!x.error && !queue.some(y=>y.error && y.target===x.target)) && !syncing) void flush();
@@ -248,7 +274,7 @@ function dateTitle() {
 function toolbar() {
   return '<div class="agenda-toolbar"><div class="date-tools">'+iconButton('previous','left','Período anterior')+
     '<button class="date-selector" data-action="date">'+icon('calendar',19)+'<span>'+esc(dateTitle())+'</span></button>'+iconButton('next','right','Próximo período')+
-    button('today','Hoje')+'</div><div class="agenda-tools"><div class="segments" aria-label="Visualização">'+['Dia','Semana','Mês','Lista'].map(mode=>'<button data-action="view"'+idAttr(mode)+' aria-pressed="'+(view===mode)+'">'+mode+'</button>').join('')+
+    button('today','Hoje')+'</div><div class="agenda-tools"><div class="segments" aria-label="Visualização">'+['Dia','Semana','Mês','Lista'].map(mode=>tabButton('view',mode,view===mode)).join('')+
     '</div>'+button('new','Novo agendamento','plus','primary')+'</div></div>';
 }
 function dayEvents(list,d) {
@@ -358,7 +384,8 @@ function agendaMain(all) {
   return '<section class="calendar-surface" aria-label="Calendário">'+toolbar()+(teamPage?
     '<div class="team-bar"><label>Colaborador <select data-change="team" aria-label="Colaborador">'+options(people(),owner)+'</select></label>'+
     (owner!==own()?'<span class="pill">'+icon('lock',14)+' Somente leitura</span>':'')+
-    '<label class="check-label"><input type="checkbox" data-change="compare"'+checked(compare)+(owner===own()?' disabled':'')+'> Comparar com minha agenda</label></div>':'')+content+'</section>';
+    '<label class="check-label"><input type="checkbox" data-change="compare"'+checked(compare)+(owner===own()?' disabled':'')+'> Comparar com minha agenda</label></div>':'')+
+    '<div class="calendar-content">'+content+'</div></section>';
 }
 function freeMinutes(list,d) {
   const settings=state.settings;
@@ -416,9 +443,13 @@ function setupView() {
     '<div class="auth-links">'+(login?button('register','Criar conta','','inline auth-link'):'')+
     (register?button('login-view','Voltar para entrar','','inline auth-link'):button(connect?'retry':'connect',connect?'Tentar este servidor novamente':'Conectar a outro servidor','','inline auth-link'))+'</div></section></main>';
 }
-function render() {
+function render(animateSelector,timing) {
   document.documentElement.dataset.theme=state.settings.theme==='Escuro'?'dark':'light';
-  if (!own()) { root.innerHTML=loginView?setupView():'<main class="initial"><div class="spinner"></div><p>Conectando à Agenda Alldev…</p></main>';return; }
+  if (!own()) {
+    root.innerHTML=loginView?setupView():'<main class="initial"><div class="spinner"></div><p>Conectando à Agenda Alldev…</p></main>';
+    if (animateSelector) enterContent(root.querySelector(animateSelector),timing);
+    return;
+  }
   const all=appointments();
   const agenda=['agenda','team'].includes(page);
   const panel=page==='agenda'&&!hideSide;
@@ -426,6 +457,7 @@ function render() {
     (agenda?'<div class="workspace '+(panel?'with-panel':'')+'">'+agendaMain(all)+(panel?rightPanel(all):'')+'</div>':
       '<section class="page-surface">'+(page==='inbox'?inboxPage():page==='work'?workPage(all):page==='history'?historyPage(all):settingsPage())+'</section>')+'</main></div>';
   renderConnection(); tick();
+  if (animateSelector) enterContent(root.querySelector(animateSelector),timing);
 }
 function toggleSidebar() {
   sidebarOpen=!sidebarOpen;
@@ -438,10 +470,10 @@ function toggleSidebar() {
 function inboxPage() {
   const categories=['Recebidas','Enviadas','Pendentes','Aceitas','Recusadas','Finalizadas'];
   const list=state.requests.filter(r=>inbox==='Recebidas'?r.recipient===own():inbox==='Enviadas'?r.sender===own():inbox==='Pendentes'?['Pendente','Horário sugerido'].includes(r.status):r.status===inbox.slice(0,-1));
-  return '<div class="page-tools"><div class="segments wrap" aria-label="Filtrar solicitações">'+categories.map(k=>'<button data-action="inbox-tab"'+idAttr(k)+' aria-pressed="'+(k===inbox)+'">'+k+'</button>').join('')+'</div>'+
-    button('assign','Atribuir atividade','plus','primary')+'</div>'+
+  return '<div class="page-tools"><div class="segments wrap" aria-label="Filtrar solicitações">'+categories.map(k=>tabButton('inbox-tab',k,k===inbox)).join('')+'</div>'+
+    button('assign','Atribuir atividade','plus','primary')+'</div><div class="page-results">'+
     (list.length?'<div class="records">'+list.map(r=>'<button class="list-row" data-action="request-detail"'+idAttr(r.id)+'><span class="list-icon request-symbol">'+icon(r.kind==='Convite'?'users':r.kind==='Transferência'?'repeat':'inbox',20)+'</span><span class="row-title"><strong>'+esc(r.title)+'</strong><small>'+esc(r.kind+' · '+person(r.sender)+' → '+person(r.recipient)+(r.client?' · '+r.client:''))+'</small></span><span class="row-date">'+esc(dateLabel(r.start))+'</span><span class="pill">'+esc(r.status)+'</span>'+icon('right',17)+'</button>').join('')+'</div>':
-      blank('inbox','Nenhuma solicitação nesta seção','As atividades compartilhadas aparecerão aqui.'));
+      blank('inbox','Nenhuma solicitação nesta seção','As atividades compartilhadas aparecerão aqui.'))+'</div>';
 }
 function workPage(all) {
   const list=all.filter(a=>!a.restricted && a.category!=='meeting' && a.category!=='personal').filter(a=>
@@ -452,8 +484,8 @@ function workPage(all) {
     '<form class="filters" data-form="filter"><label>Cliente<input name="client" value="'+esc(filter.client||'')+'" placeholder="Nome do cliente"></label>'+select('owner','Responsável',people())+
     select('status','Status',state.statuses)+select('priority','Prioridade',state.priorities)+select('category','Tipo',state.categories.map(c=>[c.id,c.name]))+
     '<label>De<input type="date" name="from" value="'+esc(filter.from||'')+'"></label><label>Até<input type="date" name="to" value="'+esc(filter.to||'')+'"></label>'+
-    '<button class="secondary" type="submit">'+icon('filter',17)+'Filtrar</button>'+button('clear-filter','Limpar')+'</form>'+
-    (list.length?['Sem horário','Agendados'].map((title,i)=>{ const group=list.filter(a=>Boolean(a.start)===Boolean(i)); return group.length?'<h3 class="section-label">'+title+'</h3><div class="records">'+group.map(a=>listRow(a,true)).join('')+'</div>':''; }).join(''):blank('headset','Nenhum atendimento encontrado','Ajuste os filtros ou crie um agendamento.'));
+    '<button class="secondary" type="submit">'+icon('filter',17)+'Filtrar</button>'+button('clear-filter','Limpar')+'</form><div class="page-results">'+
+    (list.length?['Sem horário','Agendados'].map((title,i)=>{ const group=list.filter(a=>Boolean(a.start)===Boolean(i)); return group.length?'<h3 class="section-label">'+title+'</h3><div class="records">'+group.map(a=>listRow(a,true)).join('')+'</div>':''; }).join(''):blank('headset','Nenhum atendimento encontrado','Ajuste os filtros ou crie um agendamento.'))+'</div>';
 }
 function historyPage(all) {
   return '<div class="page-tools"><h2>Registro de atividades</h2></div>'+
@@ -489,11 +521,13 @@ function settingsPage() {
 
 function openModal(title, body, className='') {
   if (activeMenu) { activeMenu.remove(); activeMenu=null; }
+  modalMotion?.cancel();
   if (modal.open) modal.close();
   draftKey=undefined;
   modal.className=className;
   modal.innerHTML='<div class="dialog-head"><h2 id="dialog-title">'+esc(title)+'</h2>'+iconButton('close','close','Fechar')+'</div><div class="dialog-content">'+body+'</div>';
   modal.showModal();
+  modalMotion=enterContent(modal,motionTiming(),modal.classList.contains('drawer')?'translateX(18px)':undefined);
 }
 const formError = '<div class="form-error full" role="alert" hidden></div>';
 const endForm = (label='Salvar') => formError+'<div class="form-footer full">'+button('close','Cancelar')+'<button class="primary" type="submit">'+esc(label)+'</button></div>';
@@ -721,7 +755,7 @@ async function mark(a, status) {
 function navigate(step) {
   if (view==='Mês' && !(page==='team'&&compare)) date=monthAt(date,step);
   else date=addDay(date,view==='Semana'&&!(page==='team'&&compare)?step*7:step);
-  mini=monthAt(date);render();
+  mini=monthAt(date);render('.calendar-content');
 }
 async function action(element,event) {
   const act=element.dataset.action,id=element.dataset.id;
@@ -731,41 +765,39 @@ async function action(element,event) {
   switch (act) {
     case 'nav': {
       const fromMenu=sidebarOpen&&matchMedia('(max-width:760px)').matches;
-      const animatePage=page!==id&&!matchMedia('(prefers-reduced-motion:reduce)').matches;
-      const previous=animatePage&&!fromMenu?root.querySelector('.nav-selection').getBoundingClientRect():null;
+      const timing=page!==id?motionTiming():null;
+      const previous=timing&&!fromMenu?root.querySelector('.nav-selection').getBoundingClientRect():null;
       sidebarOpen=false;
       page=id;
       if (id==='team'&&team===own()) team=people(own())[0]?.[0]||own();
-      render();
+      render('.app-main > :is(.workspace,.page-surface)',timing);
       const current=root.querySelector('.nav-link[aria-current="page"]');
       if (fromMenu) root.querySelector('.topbar [aria-controls="sidebar"]').focus();
       else if (!event.detail) current.focus({preventScroll:true});
-      const transition={duration:320,easing:'cubic-bezier(.22,1,.36,1)'};
-      if (animatePage) {
-        root.querySelector('.app-main > :is(.workspace,.page-surface)').animate([
-          {opacity:.72,transform:'translateY(8px)'},
-          {opacity:1,transform:'none'},
-        ],transition);
-      }
-      if (previous?.height) {
-        const selection=current.querySelector('.nav-selection');
-        const target=selection.getBoundingClientRect();
-        selection.animate([
-          {transform:'translateY('+(previous.top-target.top)+'px) scaleY('+(previous.height/target.height)+')'},
-          {transform:'none'},
-        ],transition);
-      }
+      moveSelection(current.querySelector('.nav-selection'),previous,timing);
       return;
     }
-    case 'view': view=id; return render();
+    case 'view': case 'inbox-tab': {
+      const calendar=act==='view';
+      if ((calendar?view:inbox)===id) return;
+      const timing=motionTiming();
+      const previous=timing?element.parentElement.querySelector('.tab-selection').getBoundingClientRect():null;
+      if (calendar) view=id;
+      else inbox=id;
+      render(calendar?'.calendar-content':'.page-results',timing);
+      const current=root.querySelector('[data-action="'+act+'"][aria-pressed="true"]');
+      if (!event.detail) current.focus({preventScroll:true});
+      moveSelection(current.querySelector('.tab-selection'),previous,timing);
+      return;
+    }
     case 'mobile': return toggleSidebar();
-    case 'panel': hideSide=!hideSide;return render();
+    case 'panel': hideSide=!hideSide;return render(hideSide?'.calendar-content':'.right-panel');
     case 'previous': return navigate(-1);
     case 'next': return navigate(1);
-    case 'today': date=new Date();mini=monthAt(date);return render();
-    case 'mini-prev': mini=monthAt(mini,-1);return render();
-    case 'mini-next': mini=monthAt(mini,1);return render();
-    case 'pick': case 'open-day': date=new Date(id+'T12:00');mini=monthAt(date);if(act==='open-day')view='Dia';return render();
+    case 'today': date=new Date();mini=monthAt(date);return render('.calendar-content');
+    case 'mini-prev': mini=monthAt(mini,-1);return render('.mini-grid');
+    case 'mini-next': mini=monthAt(mini,1);return render('.mini-grid');
+    case 'pick': case 'open-day': date=new Date(id+'T12:00');mini=monthAt(date);if(act==='open-day')view='Dia';return render('.calendar-content');
     case 'date': return openModal('Ir para data','<form data-form="date" class="form-grid"><div class="full">'+textField('date','Data',civil(date),'type="date" autofocus required')+'</div>'+endForm('Ir para data')+'</form>');
     case 'new': return formAppointment();
     case 'assign':
@@ -804,8 +836,7 @@ async function action(element,event) {
     case 'search': return findModal();
     case 'notifications': return notices();
     case 'seen': await operation('seen',{}); return notices();
-    case 'inbox-tab': inbox=id;return render();
-    case 'clear-filter': filter={};return render();
+    case 'clear-filter': filter={};return render('.page-results');
     case 'user': return profileForm(state.users.find(u=>u.id===id));
     case 'change-username': {
       const form=element.form;
@@ -864,10 +895,10 @@ async function action(element,event) {
     case 'logout': await api('logout',{});if(modal.open)modal.close();return refresh();
     case 'server-switch':
       if (queue.length) throw new Error('Sincronize as alterações pendentes antes de trocar de servidor.');
-      await api('logout',{});await refresh();loginView='connect';return render();
-    case 'connect': loginView='connect';return render();
-    case 'register': registrationSent=false;loginView='register';return render();
-    case 'login-view': loginView='login';return render();
+      await api('logout',{});await refresh();loginView='connect';return render('.auth-card');
+    case 'connect': loginView='connect';return render('.auth-card');
+    case 'register': registrationSent=false;loginView='register';return render('.auth-card');
+    case 'login-view': loginView='login';return render('.auth-card');
     case 'retry': return boot();
     case 'sync': return syncPanel();
     case 'retry-sync': await refresh();return syncPanel();
@@ -916,7 +947,7 @@ async function submit(form) {
     await api('register',data);
     registrationSent=true;
     loginView='login';
-    render();
+    render('.auth-card');
     return;
   }
   if (type==='setup' || type==='login') {
@@ -935,8 +966,8 @@ async function submit(form) {
     location.assign(url.origin);
     return;
   }
-  if (type==='filter') { filter=data;render();return; }
-  if (type==='date') { date=new Date(data.date+'T12:00');mini=monthAt(date);modal.close();render();return; }
+  if (type==='filter') { filter=data;render('.page-results');return; }
+  if (type==='date') { date=new Date(data.date+'T12:00');mini=monthAt(date);modal.close();render('.calendar-content');return; }
   if (type==='appointment') {
     const d={ ...data,...scheduleValues(data),id:form.dataset.id||uid(),files:await readFiles(form) };
     if (form.dataset.id) {
@@ -1014,8 +1045,8 @@ document.addEventListener('input',event=>{
 document.addEventListener('change',event=>{
   const el=event.target;
   if(el.dataset.change==='presence')void operation('settings',{presence:el.value}).catch(error=>announce(error.message,'error'));
-  if(el.dataset.change==='team'){team=el.value;render();}
-  if(el.dataset.change==='compare'){compare=el.checked;render();}
+  if(el.dataset.change==='team'){team=el.value;render('.calendar-content');}
+  if(el.dataset.change==='compare'){compare=el.checked;render('.calendar-content');}
   if(el.dataset.change==='unscheduled')setUnscheduled(el.form,el.checked);
 });
 document.addEventListener('keydown',event=>{
