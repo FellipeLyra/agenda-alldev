@@ -7,7 +7,7 @@ $Certificado = Join-Path $Dados 'agenda-publico.cer'
 $Porta = 41777
 $Desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
 $Convite = Join-Path $Desktop 'Convite-Agenda-Alldev.agenda-alldev'
-$ParouServidor = $false
+$Configurando = $false
 function Avisar([string]$Mensagem) {
     [System.Windows.Forms.MessageBox]::Show($Mensagem,'Agenda Alldev') | Out-Null
 }
@@ -26,7 +26,6 @@ function Encerrar-ServidorAtivo {
     $Sinal = Join-Path $Dados "stop-$Token.request"
     New-Item -ItemType File -Path $Sinal -Force | Out-Null
     if (!$Agenda.WaitForExit(30000)) { throw 'A Agenda ainda esta finalizando uma operacao. Tente compartilhar novamente em alguns instantes.' }
-    return $true
 }
 $Mutex = New-Object System.Threading.Mutex -ArgumentList $false,'Local\AgendaAlldev-Compartilhar'
 if (!$Mutex.WaitOne(0)) {
@@ -77,12 +76,13 @@ try {
         $IPv4 = $Alvo.IPAddress
         $Aceite = [System.Windows.Forms.MessageBox]::Show("Compartilhar a Agenda somente na Ethernet $($Alvo.InterfaceAlias) ($IPv4)? A Agenda sera reiniciada. O Windows pedira permissao para liberar a porta local e confiar no certificado.",'Agenda Alldev','OKCancel','Question')
         if ($Aceite -ne 'OK') { return }
+        $Configurando = $true
         $PowerShell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $Firewall = Join-Path $PSScriptRoot 'Liberar-Ethernet.ps1'
         $Entrada = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Firewall + '" -IPv4 ' + $IPv4
         $Processo = Start-Process -FilePath $PowerShell -ArgumentList $Entrada -Verb RunAs -PassThru -Wait
         if ($Processo.ExitCode -ne 0) { throw 'O Windows nao liberou a porta da Agenda.' }
-        $ParouServidor = Encerrar-ServidorAtivo
+        Encerrar-ServidorAtivo
         & (Join-Path $PSScriptRoot 'Configurar-Rede.ps1') -NomeServidor $env:COMPUTERNAME -EnderecoIP $IPv4 -Porta $Porta -RedeGuiada
     }
     $Atual = Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json
@@ -117,7 +117,7 @@ try {
     Start-Process "https://localhost:$Porta"
 } catch {
     $Mensagem = $_.Exception.Message
-    if ($ParouServidor -and !(Test-Path -LiteralPath $Config)) {
+    if ($Configurando -and !(Test-Path -LiteralPath $Config)) {
         try { & (Join-Path $Pasta 'Start-Agenda.ps1') -SemNavegador }
         catch { $Mensagem += " Nao foi possivel reiniciar a Agenda: $($_.Exception.Message)" }
     }
