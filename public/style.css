@@ -34,8 +34,8 @@ h1,h2,h3,p {margin:0}
 .sidebar>.brand,.sidebar>nav {position:relative;z-index:1}
 .brand {display:flex;align-items:center;gap:11px;border:0;background:none;padding:0 7px;text-align:left;min-height:47px}
 .brand-icon {display:grid;place-items:center;background:linear-gradient(150deg,#164379,#0c254e);border:1px solid #3668a6;border-radius:11px;color:#75b4ff;width:46px;height:46px;box-shadow:inset 0 1px #d4eaff24,0 4px 10px #020b1a4d}
-.brand>span:last-child {display:grid;gap:3px}
-.brand small {font-size:.76rem;line-height:1;font-weight:700;letter-spacing:.01em;color:#e4edff}
+.brand>span:last-child {display:block}
+.brand small {display:block;padding-inline-end:5px;text-align:right;font-size:.68rem;line-height:1;font-weight:700;letter-spacing:.01em;color:#e4edff}
 .brand img {display:block;width:108px;height:auto}
 .sidebar nav {display:grid;gap:6px}
 .nav-link,.profile,.network {background:none;border:0;color:inherit;text-align:left}
