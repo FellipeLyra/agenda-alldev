@@ -212,17 +212,23 @@ function renderConnection() {
 function navigation() {
   const u=state.me;
   const badges=currentPending().length;
-  return '<aside class="sidebar '+(sidebarOpen?'expanded':'')+'"><button class="brand" data-action="nav" data-id="agenda" aria-label="Agenda Alldev">'+
+  return '<aside id="sidebar" class="sidebar '+(sidebarOpen?'expanded':'')+'"><button class="brand" data-action="nav" data-id="agenda" aria-label="Agenda Alldev">'+
     '<span class="brand-icon">'+icon('calendar',27)+'</span><span><img alt="Alldev" src="/logo-branca.png"><small>Agenda</small></span></button>'+
-    '<nav aria-label="Menu principal">'+pages.map(([id,label,i])=>'<button class="nav-link '+(page===id?'active':'')+'" type="button" data-action="nav"'+idAttr(id)+(page===id?' aria-current="page"':'')+'>'+icon(i,21)+'<span>'+label+'</span>'+(id==='inbox'&&badges?'<b>'+badges+'</b>':'')+'</button>').join('')+'</nav>'+
-    '<div class="sidebar-bottom"><button class="profile" data-action="nav" data-id="settings"><span class="avatar">'+esc(initials(u.name))+'</span><span><strong>'+esc(u.name)+'</strong><small>'+(u.role==='admin'?'Administrador':'Colaborador')+'</small></span>'+icon('down',16)+'</button>'+
+    '<button class="sidebar-close" type="button" data-action="mobile" aria-label="Fechar menu">'+icon('close',18)+'</button>'+
+    '<nav aria-label="Menu principal">'+pages.map(([id,label,i])=>{
+      const count=id==='inbox'?badges:0;
+      const accessibleLabel=label+(count?' ('+count+(count===1?' pendência)':' pendências)'):'');
+      return '<button class="nav-link" type="button" data-action="nav"'+idAttr(id)+(page===id?' aria-current="page"':'')+
+        ' aria-label="'+esc(accessibleLabel)+'" title="'+esc(label)+'">'+icon(i,20)+'<span>'+label+'</span>'+(count?'<b aria-hidden="true">'+count+'</b>':'')+'</button>';
+    }).join('')+'</nav>'+
+    '<div class="sidebar-bottom"><button class="profile" data-action="nav" data-id="settings" aria-label="Configurações de '+esc(u.name)+'"><span class="avatar">'+esc(initials(u.name))+'</span><span><strong>'+esc(u.name)+'</strong><small>'+(u.role==='admin'?'Administrador':'Colaborador')+'</small></span>'+icon('right',16)+'</button>'+
     '<button class="network" id="network" data-action="sync"></button><label class="presence"><span class="presence-dot" data-status="'+esc(state.settings.presence)+'"></span><select data-change="presence" aria-label="Disponibilidade">'+options(['Disponível','Ocupado','Ausente'],state.settings.presence)+'</select>'+icon('down',16)+'</label></div></aside>';
 }
 function header() {
   const now = new Date(), hr=now.getHours();
   const greet = hr<12?'Bom dia':hr<18?'Boa tarde':'Boa noite';
   const descriptions = { team:'Consulte a disponibilidade e os horários da equipe.',inbox:'Acompanhe solicitações, transferências e convites.',work:'Gerencie seus atendimentos agendados e sem horário.',history:'Acompanhe as alterações e a continuidade dos atendimentos.',settings:'Personalize sua agenda e administre o ambiente local.' };
-  return '<header class="topbar">'+iconButton('mobile','menu','Abrir menu','class="mobile-toggle"')+'<div class="welcome"><h1>'+
+  return '<header class="topbar">'+iconButton('mobile','menu','Menu principal','aria-controls="sidebar" aria-expanded="'+sidebarOpen+'"')+'<div class="welcome"><h1>'+
     esc(page==='agenda' ? greet+', '+state.me.name.split(' ')[0]+'!' : routeName())+(page==='agenda'?' <span class="wave" aria-hidden="true">👋</span>':'')+'</h1><p>'+esc(descriptions[page] || 'Organize seus atendimentos, reuniões e compromissos.')+'</p></div>'+
     '<div class="header-actions"><button class="search-box" data-action="search">'+icon('search',19)+'<span>Buscar atendimentos, clientes ou compromissos…</span><kbd>Ctrl K</kbd></button>'+
     (state.connectionCode&&net==='Conectado'?'<button class="secondary connection-code" data-action="connection-code" title="Código do servidor" aria-label="Código do servidor">'+icon('network',18)+'<span>'+esc(state.connectionCode.match(/.{1,4}/g).join(' '))+'</span></button>':'')+
@@ -415,10 +421,18 @@ function render() {
   const all=appointments();
   const agenda=['agenda','team'].includes(page);
   const panel=page==='agenda'&&!hideSide;
-  root.innerHTML='<div class="app-shell">'+navigation()+'<main class="app-main">'+header()+
+  root.innerHTML='<div class="app-shell">'+navigation()+'<div class="sidebar-scrim" aria-hidden="true" data-action="mobile"></div><main class="app-main">'+header()+
     (agenda?'<div class="workspace '+(panel?'with-panel':'')+'">'+agendaMain(all)+(panel?rightPanel(all):'')+'</div>':
       '<section class="page-surface">'+(page==='inbox'?inboxPage():page==='work'?workPage(all):page==='history'?historyPage(all):settingsPage())+'</section>')+'</main></div>';
   renderConnection(); tick();
+}
+function toggleSidebar() {
+  sidebarOpen=!sidebarOpen;
+  const sidebar=root.querySelector('#sidebar');
+  const toggle=root.querySelector('.topbar [aria-controls="sidebar"]');
+  sidebar.classList.toggle('expanded',sidebarOpen);
+  toggle.setAttribute('aria-expanded',String(sidebarOpen));
+  (sidebarOpen?sidebar.querySelector('[aria-current="page"]'):toggle).focus();
 }
 function inboxPage() {
   const categories=['Recebidas','Enviadas','Pendentes','Aceitas','Recusadas','Finalizadas'];
@@ -714,9 +728,23 @@ async function action(element,event) {
   const request=id&&state.requests.find(r=>r.id===id);
   if (act!=='event-menu' && activeMenu) { activeMenu.remove();activeMenu=null; }
   switch (act) {
-    case 'nav': sidebarOpen=false;page=id;if (id==='team'&&team===own()) team=people(own())[0]?.[0]||own(); return render();
+    case 'nav': {
+      const fromMenu=sidebarOpen&&matchMedia('(max-width:760px)').matches;
+      const changed=page!==id;
+      sidebarOpen=false;
+      page=id;
+      if (id==='team'&&team===own()) team=people(own())[0]?.[0]||own();
+      render();
+      const current=root.querySelector('.nav-link[aria-current="page"]');
+      if (fromMenu) root.querySelector('.topbar [aria-controls="sidebar"]').focus();
+      else if (!event.detail) current.focus();
+      if (changed&&!matchMedia('(prefers-reduced-motion:reduce)').matches) {
+        current.animate([{ opacity:.72 },{ opacity:1 }],{duration:180,easing:'ease-out'});
+      }
+      return;
+    }
     case 'view': view=id; return render();
-    case 'mobile': sidebarOpen=!sidebarOpen;return render();
+    case 'mobile': return toggleSidebar();
     case 'panel': hideSide=!hideSide;return render();
     case 'previous': return navigate(-1);
     case 'next': return navigate(1);
@@ -979,6 +1007,9 @@ document.addEventListener('change',event=>{
 document.addEventListener('keydown',event=>{
   if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&own()){ event.preventDefault();findModal();return; }
   if(event.key==='Escape'&&activeMenu){activeMenu.remove();activeMenu=null;return;}
+  if(event.key==='Escape'&&sidebarOpen&&!modal.open&&matchMedia('(max-width:760px)').matches){
+    event.preventDefault();toggleSidebar();return;
+  }
   if(modal.open||event.target.closest('input,select,textarea,[contenteditable]')||!own())return;
   if(event.key.toLowerCase()==='n'&&!event.ctrlKey&&!event.metaKey&&!event.altKey){event.preventDefault();formAppointment();}
   if(event.target.dataset.resize && ['ArrowUp','ArrowDown'].includes(event.key)){
