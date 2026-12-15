@@ -1,0 +1,965 @@
+import { icon } from './icons.js';
+import { minutesAvailable } from './calendar-core.js';
+
+const root = document.querySelector('#root');
+const modal = document.querySelector('#dialog');
+const toasts = document.querySelector('#toasts');
+const storage = 'agenda-alldev:';
+const local = {
+  get(key, fallback) { try { return JSON.parse(localStorage.getItem(storage+key)) ?? fallback; } catch { return fallback; } },
+  set(key,value) { localStorage.setItem(storage+key,JSON.stringify(value)); },
+  remove(key) { localStorage.removeItem(storage+key); },
+};
+const empty = { users:[], appointments:[], categories:[], requests:[], notifications:[], history:[], statuses:[], priorities:[], settings:{} };
+let state = empty, net = 'Carregando', stream, polling, loginView = '', view = 'Dia', page = 'agenda';
+let date = new Date(), mini = new Date(), team = '', compare = false, hideSide = false, inbox = 'Recebidas';
+let filter = {}, sidebarOpen = false, lastNotice, refreshing, syncing = false, activeMenu, resize, clockDay;
+let queue = [], draftKey;
+const pages = [
+  ['agenda','Minha Agenda','calendar'],['team','Agenda da Equipe','users'],['inbox','Caixa de Entrada','inbox'],
+  ['work','Atendimentos','headset'],['history','Histórico','history'],['settings','Configurações','settings'],
+];
+const weekday = new Intl.DateTimeFormat('pt-BR',{ weekday:'short' });
+const months = new Intl.DateTimeFormat('pt-BR',{ month:'long',year:'numeric' });
+const dayMonth = new Intl.DateTimeFormat('pt-BR',{ day:'numeric',month:'short' });
+const pretty = new Intl.DateTimeFormat('pt-BR',{ dateStyle:'short',timeStyle:'short' });
+const cap = s => s ? s[0].toUpperCase()+s.slice(1) : '';
+const pad = n => String(n).padStart(2,'0');
+function civil(d) { return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
+function clock(d) { return pad(d.getHours())+':'+pad(d.getMinutes()); }
+function localTime(d) { return civil(d)+'T'+clock(d); }
+function addDay(d,n) { return new Date(d.getFullYear(),d.getMonth(),d.getDate()+n,12); }
+function monthAt(d,n=0) { return new Date(d.getFullYear(),d.getMonth()+n,1,12); }
+function minute(s='') { const [h=0,m=0] = s.split(':').map(Number); return h*60+m; }
+function hm(n) { return pad(Math.floor(n/60))+':'+pad(n%60); }
+const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[c]);
+const uid = () => crypto.randomUUID?.() || '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,c=>(Number(c)^crypto.getRandomValues(new Uint8Array(1))[0]&15>>Number(c)/4).toString(16));
+const checked = v => v ? ' checked' : '';
+const selected = (v,x) => v === x ? ' selected' : '';
+const person = id => state.users.find(u=>u.id===id)?.name || 'Colaborador';
+const category = id => state.categories.find(c=>c.id===id) || { name:'Compromisso',color:'#64748b',icon:'calendar' };
+const initials = name => name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();
+const dateLabel = value => value ? pretty.format(new Date(value)) : 'Sem horário definido';
+const compactTime = a => a.start ? a.start.slice(11,16)+' – '+a.end.slice(11,16) : 'Sem horário';
+const ended = a => ['Cancelado','Concluído'].includes(a.status);
+const idAttr = id => ' data-id="'+esc(id)+'"';
+const symbol = (name,size) => icon(name,size);
+const iconButton = (action,i,label,extra='') => '<button class="icon-btn" type="button" data-action="'+action+'" title="'+esc(label)+'" aria-label="'+esc(label)+'" '+extra+'>'+icon(i,19)+'</button>';
+const blank = (i,title,text='',button='') => '<div class="empty-state"><span>'+icon(i,24)+'</span><h3>'+esc(title)+'</h3>'+(text ? '<p>'+esc(text)+'</p>' : '')+button+'</div>';
+const button = (action, label, i='',kind='secondary',extra='') => '<button class="'+kind+'" type="button" data-action="'+action+'" '+extra+'>'+(i?icon(i,18):'')+esc(label)+'</button>';
+const options = (values,current) => values.map(value=>{
+  const [id,label] = Array.isArray(value) ? value : [value,value];
+  return '<option value="'+esc(id)+'"'+selected(current,id)+'>'+esc(label)+'</option>';
+}).join('');
+const people = (exclude='') => state.users.filter(u=>u.active && u.id!==exclude).map(u=>[u.id,u.name]);
+const own = () => state.me?.id;
+const routeName = () => pages.find(x=>x[0]===page)?.[1] || 'Minha Agenda';
+function announce(message, kind='ok', action) {
+  const toast = document.createElement('div');
+  toast.className = 'toast '+kind;
+  toast.innerHTML = icon(kind === 'error' ? 'warning' : 'check',18)+'<span>'+esc(message)+'</span>'+(action ? '<button type="button">'+esc(action.label)+'</button>' : '');
+  if (action) toast.querySelector('button').addEventListener('click',()=>{ toast.remove(); action.run(); });
+  toasts.append(toast);
+  setTimeout(()=>toast.remove(),action?12000:5200);
+}
+async function api(path, data, options={}) {
+  let res;
+  try {
+    res = await fetch('/api/'+path,{ credentials:'same-origin',signal:AbortSignal.timeout(options.long ? 120000 : 8000),
+      ...(data===undefined ? {} : { method:'POST',headers:{ 'Content-Type':'application/json' },body:JSON.stringify(data) }) });
+  } catch (error) { throw Object.assign(new Error('Servidor local indisponível.'),{ offline:true,cause:error }); }
+  const body = await res.json();
+  if (!res.ok) throw Object.assign(new Error(body.error || 'Não foi possível concluir a operação.'),body,{ status:res.status });
+  return body;
+}
+const saveQueue = () => local.set('queue:'+own(),queue);
+function connect() {
+  stream?.close();
+  stream = new EventSource('/api/events');
+  stream.addEventListener('ready',()=>refresh());
+  stream.addEventListener('change',()=>refresh());
+  stream.onerror = () => { if (own()) refresh(); };
+  clearInterval(polling);
+  polling = setInterval(() => { if (own()) refresh(); },10000);
+}
+function showNative(list) {
+  if (lastNotice === undefined) {
+    lastNotice = list[0]?.id || 0;
+    return;
+  }
+  for (const n of [...list].reverse().filter(x=>x.id>lastNotice && !x.seen)) {
+    announce(n.message);
+    if (state.settings.native && window.Notification?.permission === 'granted') {
+      if (navigator.serviceWorker?.controller) navigator.serviceWorker.ready.then(r=>r.showNotification('Agenda Alldev',{ body:n.message,icon:'/app-icon.svg',tag:'agenda-'+n.id })).catch(()=>{});
+      else try { new Notification('Agenda Alldev',{ body:n.message,icon:'/app-icon.svg' }); } catch {}
+    }
+    if (state.settings.sounds) try {
+      const context = new AudioContext();
+      const oscillator = context.createOscillator(), gain = context.createGain();
+      oscillator.connect(gain).connect(context.destination);
+      oscillator.frequency.value=660; gain.gain.value=0.065;
+      oscillator.start(); oscillator.stop(context.currentTime+0.11);
+      oscillator.onended=()=>context.close();
+    } catch {}
+  }
+  lastNotice = Math.max(lastNotice,list[0]?.id || 0);
+}
+async function refresh() {
+  if (refreshing) return refreshing;
+  refreshing = (async() => {
+    try {
+      const data = await api('state');
+      const changedUser = own() !== data.me.id;
+      if (changedUser) {
+        page='agenda'; view=data.settings.view; team=data.me.id;
+        lastNotice=undefined; queue=local.get('queue:'+data.me.id,[]);
+      }
+      state = data; net = 'Conectado';
+      try { local.set('state',state); } catch { /* The live view remains available when the local quota is exceeded. */ }
+      showNative(state.notifications);
+    } catch (error) {
+      if (error.offline) {
+        if (own() && net === 'Conectado') announce('Conexão com o servidor local interrompida.','error');
+        net='Offline';
+        if (!own()) {
+          state=local.get('state',empty);
+          if (!own()) loginView='connect';
+          else { view=state.settings.view; team=own(); queue=local.get('queue:'+own(),[]); }
+        }
+      } else if (error.status === 401) {
+        local.remove('state');
+        stream?.close(); clearInterval(polling);
+        state=empty; lastNotice=undefined; loginView='login'; net='Conectado';
+      } else { announce(error.message,'error'); }
+    }
+    if (!resize && !document.querySelector('.event-card.dragging') && !document.activeElement?.matches('#root form input, #root form select, #root form textarea')) render();
+  })();
+  try { await refreshing; } finally { refreshing = null; }
+  if (own() && net === 'Conectado' && queue.some(x=>!x.error && !queue.some(y=>y.error && y.target===x.target)) && !syncing) void flush();
+}
+async function flush() {
+  syncing=true; renderConnection();
+  try {
+    for (const item of [...queue]) {
+      if (item.error) continue;
+      if (queue.some(x=>x.error && x.target===item.target)) continue;
+      try {
+        await api('operation',item.op);
+        queue=queue.filter(x=>x.op.id!==item.op.id);
+        saveQueue();
+      } catch (error) {
+        if (error.offline || error.status===401) break;
+        item.error=error.message;
+        item.overlap=Boolean(error.overlap);
+        saveQueue();
+      }
+    }
+    if (!queue.length) announce('Alterações sincronizadas.');
+  } finally {
+    syncing=false;
+    await refresh();
+    renderConnection();
+  }
+}
+async function operation(type,data,{ offline=false,confirmable=false }={}) {
+  const op={ id:uid(),type,data };
+  function enqueue() {
+    if (!offline || !['create','edit'].includes(type) || data.files?.length) throw new Error('Esta ação precisa de conexão com o servidor local.');
+    const target = data.id;
+    const item = { op,target };
+    queue.push(item);
+    try { saveQueue(); } catch { queue.pop(); throw new Error('Não há espaço para guardar a alteração neste computador.'); }
+    announce('Alteração guardada para sincronização.');
+    render();
+    return target;
+  }
+  if (net==='Offline') return enqueue();
+  try {
+    const result=(await api('operation',op)).result;
+    if (type!=='password') await refresh();
+    return result;
+  } catch (error) {
+    if (error.offline) { net='Offline'; renderConnection(); return enqueue(); }
+    if (error.overlap && confirmable && window.confirm(error.message+' Confirma a sobreposição?')) return operation(type,{ ...data,confirm:true },{ offline,confirmable:false });
+    throw error;
+  }
+}
+function appointments() {
+  const map = new Map(state.appointments.map(a=>[a.id,a]));
+  for (const item of queue.filter(x=>!x.error)) {
+    const d = item.op.data, old = map.get(d.id);
+    if (item.op.type === 'edit' && !old) continue;
+    if (old && d.version !== old.version) continue;
+    map.set(d.id,{ ...old,...d,id:d.id,owner:own(),writable:true,pending:true,version:(old?.version || 0)+1 });
+  }
+  return [...map.values()];
+}
+function taskSet(owner,collection) {
+  return collection.filter(a=>a.owner===owner || a.participants?.includes(owner));
+}
+const currentPending = () => state.requests.filter(r=>r.recipient===own() && r.status==='Pendente' || r.sender===own() && r.status==='Horário sugerido');
+function renderConnection() {
+  const node=document.querySelector('#network');
+  if (!node) return;
+  const label = syncing ? 'Sincronizando' : queue.some(x=>x.error) ? 'Conflito de sincronização' : net==='Offline' ? 'Offline' : queue.length ? 'Alterações pendentes' : 'Conectado';
+  node.className = 'network '+(label==='Conectado'?'online':'degraded');
+  node.innerHTML = icon('network',16)+'<span>'+label+'</span>'+(label==='Conectado'?' <small>Rede local</small>':queue.length?' <small>'+queue.length+'</small>':'');
+}
+function navigation() {
+  const u=state.me;
+  const badges=currentPending().length;
+  return '<aside class="sidebar '+(sidebarOpen?'expanded':'')+'"><button class="brand" data-action="nav" data-id="agenda" aria-label="Agenda Alldev">'+
+    '<span class="brand-icon">'+icon('calendar',27)+'</span><span><small>Agenda</small><img alt="Alldev" src="/logo.svg"></span></button>'+
+    '<nav aria-label="Menu principal">'+pages.map(([id,label,i])=>'<button class="nav-link '+(page===id?'active':'')+'" type="button" data-action="nav"'+idAttr(id)+(page===id?' aria-current="page"':'')+'>'+icon(i,21)+'<span>'+label+'</span>'+(id==='inbox'&&badges?'<b>'+badges+'</b>':'')+'</button>').join('')+'</nav>'+
+    '<div class="sidebar-bottom"><button class="profile" data-action="nav" data-id="settings"><span class="avatar">'+esc(initials(u.name))+'</span><span><strong>'+esc(u.name)+'</strong><small>'+(u.role==='admin'?'Administrador':'Colaborador')+'</small></span>'+icon('down',16)+'</button>'+
+    '<button class="network" id="network" data-action="sync"></button><label class="presence"><span class="presence-dot" data-status="'+esc(state.settings.presence)+'"></span><select data-change="presence" aria-label="Disponibilidade">'+options(['Disponível','Ocupado','Ausente'],state.settings.presence)+'</select>'+icon('down',16)+'</label></div></aside>';
+}
+function header() {
+  const now = new Date(), hr=now.getHours();
+  const greet = hr<12?'Bom dia':hr<18?'Boa tarde':'Boa noite';
+  const descriptions = { team:'Consulte a disponibilidade e os horários da equipe.',inbox:'Acompanhe solicitações, transferências e convites.',work:'Gerencie seus atendimentos agendados e sem horário.',history:'Acompanhe as alterações e a continuidade dos atendimentos.',settings:'Personalize sua agenda e administre o ambiente local.' };
+  return '<header class="topbar">'+iconButton('mobile','menu','Abrir menu','class="mobile-toggle"')+'<div class="welcome"><h1>'+
+    esc(page==='agenda' ? greet+', '+state.me.name.split(' ')[0]+'!' : routeName())+(page==='agenda'?' <span class="wave" aria-hidden="true">👋</span>':'')+'</h1><p>'+esc(descriptions[page] || 'Organize seus atendimentos, reuniões e compromissos.')+'</p></div>'+
+    '<div class="header-actions"><button class="search-box" data-action="search">'+icon('search',19)+'<span>Buscar atendimentos, clientes ou compromissos…</span><kbd>Ctrl K</kbd></button>'+
+    '<button class="icon-btn bell" data-action="notifications" aria-label="Notificações" title="Notificações">'+icon('bell',22)+(state.notifications.some(n=>!n.seen)?'<i></i>':'')+'</button>'+
+    (page==='agenda'?iconButton('panel','panel',hideSide?'Mostrar painel':'Recolher painel','aria-pressed="'+!hideSide+'"'):'')+'</div></header>';
+}
+function dateTitle() {
+  const today=civil(date)===civil(new Date());
+  if (view==='Mês') return cap(months.format(date));
+  if (view==='Semana') {
+    const first=addDay(date,-(date.getDay()+6)%7);
+    return dayMonth.format(first)+' – '+dayMonth.format(addDay(first,6));
+  }
+  return (today?'Hoje, ':'')+dayMonth.format(date)+' ('+weekday.format(date).replace('.','')+')';
+}
+function toolbar() {
+  return '<div class="agenda-toolbar"><div class="date-tools">'+iconButton('previous','left','Período anterior')+
+    '<button class="date-selector" data-action="date">'+icon('calendar',19)+'<span>'+esc(dateTitle())+'</span></button>'+iconButton('next','right','Próximo período')+
+    button('today','Hoje')+'</div><div class="agenda-tools"><div class="segments" aria-label="Visualização">'+['Dia','Semana','Mês','Lista'].map(mode=>'<button data-action="view"'+idAttr(mode)+' aria-pressed="'+(view===mode)+'">'+mode+'</button>').join('')+
+    '</div>'+button('new','Novo agendamento','plus','primary')+'</div></div>';
+}
+function dayEvents(list,d) {
+  const start=civil(d)+'T00:00',end=civil(addDay(d,1))+'T00:00';
+  return list.filter(a=>a.start && a.start<end && a.end>start).sort((a,b)=>a.start.localeCompare(b.start)||a.end.localeCompare(b.end));
+}
+function segment(a,d) {
+  const day=civil(d);
+  return { a, start:a.start.slice(0,10)<day?0:minute(a.start.slice(11)), end:a.end.slice(0,10)>day?1440:minute(a.end.slice(11)) };
+}
+function layouts(list,d) {
+  const result = dayEvents(list,d).map(a=>segment(a,d));
+  let active = [], group = [], end = -1, count=1;
+  function finish() { for (const item of group) item.count=count; group=[]; count=1; }
+  for (const item of result) {
+    if (item.start>=end) { finish(); active=[]; end=-1; }
+    active=active.filter(n=>n.end>item.start);
+    item.col=0;
+    while (active.some(n=>n.col===item.col)) item.col++;
+    count=Math.max(count,item.col+1);
+    end=Math.max(end,item.end);
+    group.push(item); active.push(item);
+  }
+  finish();
+  return result;
+}
+function eventCard(item,d,first,scale,compact,isReadOnly) {
+  const { a,start,end,col,count } = item, c=category(a.category);
+  const editable=a.writable && !ended(a) && !isReadOnly;
+  const badge=a.pending ? 'Pendente' : a.transferFrom ? 'Transferência' : a.participants?.length ? a.participants.length+1+' participantes' : a.status;
+  const style='--event:'+esc(c.color)+';--top:'+((start-first)*scale)+'px;--height:'+Math.max(25,(end-start)*scale)+'px;--col:'+col+';--count:'+count;
+  return '<div class="event-card '+(compact?'compact ':'')+((end-start)*scale<46?'short ':'')+(ended(a)?'ended':'')+'" style="'+style+'"'+idAttr(a.id)+' data-when="'+civil(d)+'"'+(editable?' draggable="true"':'')+'>'+
+    '<button class="event-open" data-action="detail"'+idAttr(a.id)+' aria-label="'+esc(a.title+', '+compactTime(a)+(badge?', '+badge:''))+'">'+
+    '<span class="event-icon">'+icon(a.transferFrom?'repeat':c.icon,22)+'</span><span class="event-text"><strong>'+esc(a.title)+'</strong><small>'+esc(compactTime(a))+
+    (!compact?' · '+esc(a.restricted ? c.name : a.client || c.name):'')+'</small></span>'+(!compact&&badge?'<span class="event-badge">'+esc(badge)+'</span>':'')+'</button>'+
+    (editable?iconButton('event-menu','more','Ações do compromisso',idAttr(a.id))+'<button class="resize" type="button" data-resize="'+esc(a.id)+'" aria-label="Redimensionar duração. Use as setas para ajustar 15 minutos."></button>':'')+'</div>';
+}
+function rangeFor(days,lists) {
+  const starts = [minute(state.settings.start || '08:00')];
+  const ends = [minute(state.settings.end || '18:00')];
+  days.forEach((d,i)=>dayEvents(lists[i],d).forEach(a=>{const t=segment(a,d); starts.push(t.start);ends.push(t.end);}));
+  return [Math.max(0,Math.floor(Math.min(...starts)/60)*60),Math.min(1440,Math.ceil(Math.max(...ends)/60)*60)];
+}
+function timeline(days, lists, titles, editable, compact=false) {
+  const [first,last]=rangeFor(days,lists);
+  const scale=compact?1:1.12, height=(last-first)*scale;
+  const steps=Array.from({ length:(last-first)/60+1 },(_,i)=>first+i*60);
+  const labels='<div class="timeline-hours">'+steps.map(t=>'<span style="top:'+((t-first)*scale)+'px">'+hm(t)+'</span>').join('')+'</div>';
+  const cols=days.map((d,i)=>{
+    const events=layouts(lists[i],d).map(x=>eventCard(x,d,first,scale,compact,!editable[i])).join('');
+    const today=civil(d)===civil(new Date());
+    return '<div class="day-column" aria-label="'+esc(titles[i] || dayMonth.format(d))+'" data-day="'+civil(d)+'" data-first="'+first+'" data-last="'+last+'" data-scale="'+scale+'" data-editable="'+editable[i]+'">'+
+      steps.slice(0,-1).map(t=>'<button class="time-slot" type="button" data-action="slot" data-id="'+civil(d)+'T'+hm(t)+'" style="top:'+((t-first)*scale)+'px;height:'+(60*scale)+'px" aria-label="Agendar às '+hm(t)+'"'+(editable[i]?'':' disabled')+'></button>').join('')+events+
+      (today?'<div class="now-line" hidden><span></span></div>':'')+'</div>';
+  }).join('');
+  return '<div class="timeline-scroll"><div class="timeline '+(compact?'multi':'')+'" style="--body-height:'+height+'px;--days:'+days.length+'">'+
+    (titles.length?'<div class="timeline-head"><span></span>'+titles.map(t=>'<strong>'+esc(t)+'</strong>').join('')+'</div>':'')+
+    '<div class="timeline-body">'+labels+cols+'</div></div></div>';
+}
+function calendarMatrix(d) {
+  const start=addDay(monthAt(d),-monthAt(d).getDay());
+  const count=Math.ceil((monthAt(d).getDay()+new Date(d.getFullYear(),d.getMonth()+1,0).getDate())/7)*7;
+  return Array.from({ length:count },(_,i)=>addDay(start,i));
+}
+const dayNames=['D','S','T','Q','Q','S','S'];
+function monthGrid(list) {
+  return '<div class="month-grid">'+['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(n=>'<div class="month-label">'+n+'</div>').join('')+calendarMatrix(date).map(d=>{
+    const items=dayEvents(list,d);
+    return '<div class="month-cell '+(d.getMonth()!==date.getMonth()?'muted':'')+'"><button class="month-day '+(civil(d)===civil(new Date())?'current':'')+'" data-action="open-day"'+idAttr(civil(d))+' aria-label="'+esc(dayMonth.format(d))+'">'+d.getDate()+'</button>'+
+      items.slice(0,3).map(a=>'<button class="month-event" data-action="detail"'+idAttr(a.id)+' style="--event:'+category(a.category).color+'">'+esc(compactTime(a).slice(0,5)+' '+a.title)+'</button>').join('')+
+      (items.length>3?'<button class="inline" data-action="open-day"'+idAttr(civil(d))+'>+'+(items.length-3)+' compromissos</button>':'')+'</div>';
+  }).join('')+'</div>';
+}
+function listRow(a,teamMode=false) {
+  const c=category(a.category);
+  return '<button class="list-row" data-action="detail"'+idAttr(a.id)+'><span class="list-icon" style="--event:'+c.color+'">'+icon(c.icon,20)+'</span><span class="row-title"><strong>'+esc(a.title)+'</strong><small>'+esc([a.client,c.name,teamMode?person(a.owner):''].filter(Boolean).join(' · '))+'</small></span><span class="row-date">'+esc(dateLabel(a.start))+'</span>'+
+    '<span class="pill '+(a.status==='Concluído'?'success':'')+'">'+esc(a.pending?'Pendente':a.status || 'Ocupado')+'</span>'+icon('right',17)+'</button>';
+}
+function agendaMain(all) {
+  const teamPage=page==='team';
+  if (teamPage && state.me.role!=='admin' && state.me.teamAccess===false) {
+    return '<section class="calendar-surface">'+blank('lock','Acesso à agenda da equipe restrito','Consulte o administrador para solicitar acesso.')+'</section>';
+  }
+  const owner=teamPage?(team||own()):own();
+  const shown=taskSet(owner,all).filter(a=>a.status!=='Cancelado');
+  let content;
+  if (teamPage && compare && team!==own()) {
+    content=timeline([date,date],[taskSet(own(),all).filter(a=>a.status!=='Cancelado'),shown],['Minha agenda',person(owner)],[true,false],true);
+  } else if (view==='Dia') {
+    content=timeline([date],[shown],[],[owner===own()]);
+  } else if (view==='Semana') {
+    const first=addDay(date,-(date.getDay()+6)%7), days=Array.from({ length:7 },(_,i)=>addDay(first,i));
+    content=timeline(days,days.map(()=>shown),days.map(d=>cap(weekday.format(d))+' '+d.getDate()),days.map(()=>owner===own()),true);
+  } else if (view==='Mês') {
+    content=monthGrid(shown);
+  } else {
+    const list=shown.filter(a=>a.start>=civil(date)).sort((a,b)=>a.start.localeCompare(b.start));
+    content='<div class="agenda-list">'+(list.map(a=>listRow(a,teamPage)).join('') || blank('calendar','Nenhum compromisso neste período','Mude a data ou crie um agendamento.'))+'</div>';
+  }
+  return '<section class="calendar-surface" aria-label="Calendário">'+toolbar()+(teamPage?
+    '<div class="team-bar"><label>Colaborador <select data-change="team" aria-label="Colaborador">'+options(people(),owner)+'</select></label>'+
+    (owner!==own()?'<span class="pill">'+icon('lock',14)+' Somente leitura</span>':'')+
+    '<label class="check-label"><input type="checkbox" data-change="compare"'+checked(compare)+(owner===own()?' disabled':'')+'> Comparar com minha agenda</label></div>':'')+content+'</section>';
+}
+function freeMinutes(list,d) {
+  const settings=state.settings;
+  if (!settings.days.includes(d.getDay())) return 'Fora da jornada';
+  const start=minute(settings.start),end=minute(settings.end);
+  const spans=dayEvents(list,d).filter(a=>a.status!=='Cancelado').map(a=>segment(a,d));
+  spans.push({ start:minute(settings.lunchStart),end:minute(settings.lunchEnd) });
+  const left=minutesAvailable(start,end,spans);
+  return Math.floor(left/60)+'h '+pad(left%60)+'min';
+}
+function rightPanel(all) {
+  const personal=taskSet(own(),all).filter(a=>a.status!=='Cancelado');
+  const today=dayEvents(personal,date);
+  const next=personal.filter(a=>!ended(a)&&a.start>=localTime(new Date())).sort((a,b)=>a.start.localeCompare(b.start))[0];
+  const pending=currentPending();
+  const cardTitle=(i,title,badge='')=>'<h2>'+icon(i,19)+esc(title)+badge+'</h2>';
+  return '<aside class="right-panel" aria-label="Resumo da agenda">'+
+    '<section class="side-card mini"><div class="mini-head">'+iconButton('mini-prev','left','Mês anterior')+'<strong>'+esc(cap(months.format(mini)))+'</strong>'+iconButton('mini-next','right','Próximo mês')+'</div>'+
+    '<div class="mini-grid">'+dayNames.map(n=>'<b>'+n+'</b>').join('')+calendarMatrix(mini).map(d=>{
+      const key=civil(d);
+      return '<button class="'+(d.getMonth()!==mini.getMonth()?'muted ':'')+(key===civil(date)?'picked ':'')+(key===civil(new Date())?'today-mark':'')+'" data-action="pick"'+idAttr(key)+' aria-label="'+esc(dayMonth.format(d))+'" aria-pressed="'+(key===civil(date))+'">'+d.getDate()+'</button>';
+    }).join('')+'</div></section>'+
+    '<section class="side-card">'+cardTitle('clock','Próximo compromisso')+
+    (next?'<button class="side-item" data-action="detail"'+idAttr(next.id)+'><span class="side-symbol" style="--event:'+category(next.category).color+'">'+icon(category(next.category).icon,21)+'</span><span><strong>'+esc(next.title)+'</strong><small>'+esc(dateLabel(next.start))+'</small></span>'+icon('right',17)+'</button>':'<p class="card-empty">Nenhum compromisso futuro.</p>')+'</section>'+
+    '<section class="side-card summary">'+cardTitle('chart','Resumo do dia')+
+    [['headset','#0066ff','Atendimentos',today.filter(a=>['service','support','return'].includes(a.category)).length],['users','#7547ea','Reuniões',today.filter(a=>a.category==='meeting').length],['check','#284d9b','Tarefas',today.filter(a=>a.category==='task').length],['clock','#059669','Tempo disponível',freeMinutes(personal,date)]].map(([i,color,label,value])=>'<div class="stat" style="--event:'+color+'">'+icon(i,18)+'<span>'+label+'</span><b>'+esc(value)+'</b></div>').join('')+'</section>'+
+    '<section class="side-card">'+cardTitle('inbox','Pendências recebidas',pending.length?'<span class="alert-count">'+pending.length+'</span>':'')+
+    (pending.length?'<button class="side-item pending" data-action="request-detail"'+idAttr(pending[0].id)+'><span class="side-symbol">'+icon('repeat',20)+'</span><span><strong>'+esc(pending[0].title)+'</strong><small>'+esc(pending[0].kind+' de '+person(pending[0].sender))+'</small></span>'+icon('right',17)+'</button>':'<p class="card-empty">Caixa de entrada em dia.</p>')+'</section></aside>';
+}
+function tick() {
+  const now=new Date(), day=civil(now);
+  for (const line of document.querySelectorAll('.now-line')) {
+    const column=line.parentElement, offset=minute(clock(now))-Number(column.dataset.first);
+    line.hidden=column.dataset.day!==day || offset<0 || minute(clock(now))>Number(column.dataset.last);
+    if (!line.hidden) { line.style.top=(offset*Number(column.dataset.scale))+'px'; line.firstElementChild.textContent=clock(now); }
+  }
+  const changed=clockDay && clockDay!==day;
+  clockDay=day;
+  if (changed && !modal.open) render();
+}
+function setupView() {
+  const setup=loginView==='setup';
+  return '<main class="auth"><section class="auth-intro"><img src="/logo.svg" alt="Alldev"><div><span class="auth-icon">'+icon('calendar',36)+'</span><h1>Agenda Alldev</h1><p>Atendimentos, reuniões e compromissos da equipe em uma agenda local.</p></div><span class="auth-connection">'+icon('network',17)+' Rede interna</span></section>'+
+    '<section class="auth-card"><h2>'+(setup?'Configurar servidor':loginView==='connect'?'Conectar ao servidor':'Entrar na sua agenda')+'</h2>'+
+    '<p>'+(setup?'Crie a primeira conta de administrador neste computador.':loginView==='connect'?'Informe o endereço recebido do administrador.':'Use sua conta de colaborador para continuar.')+'</p>'+
+    '<form id="auth-form" data-form="'+(setup?'setup':loginView==='connect'?'connect':'login')+'">'+
+    (loginView==='connect'?'<label>Endereço do servidor<input name="url" placeholder="https://agenda.empresa.local:41777" required value="'+esc(local.get('server',''))+'"></label>':
+      (setup?'<label>Seu nome<input name="name" autocomplete="name" autofocus required maxlength="80"></label>':'')+
+      '<label>Usuário<input name="username" autocomplete="username" '+(setup?'pattern="[a-zA-Z0-9._\\-]{3,40}"':'autofocus')+' required></label><label>Senha<input name="password" type="password" autocomplete="'+(setup?'new-password':'current-password')+'" '+(setup?'minlength="10"':'')+' required></label>')+
+    '<div class="form-error" role="alert" hidden></div><button class="primary" type="submit">'+(setup?'Criar administrador':loginView==='connect'?'Abrir servidor':'Entrar')+icon('right',18)+'</button></form>'+
+    '<button class="inline auth-link" data-action="'+(loginView==='connect'?'retry':'connect')+'">'+(loginView==='connect'?'Tentar este servidor novamente':'Conectar a outro servidor')+'</button></section></main>';
+}
+function render() {
+  document.documentElement.dataset.theme=state.settings.theme==='Escuro'?'dark':'light';
+  if (!own()) { root.innerHTML=loginView?setupView():'<main class="initial"><div class="spinner"></div><p>Conectando à Agenda Alldev…</p></main>';return; }
+  const all=appointments();
+  const agenda=['agenda','team'].includes(page);
+  const panel=page==='agenda'&&!hideSide;
+  root.innerHTML='<div class="app-shell">'+navigation()+'<main class="app-main">'+header()+
+    (agenda?'<div class="workspace '+(panel?'with-panel':'')+'">'+agendaMain(all)+(panel?rightPanel(all):'')+'</div>':
+      '<section class="page-surface">'+(page==='inbox'?inboxPage():page==='work'?workPage(all):page==='history'?historyPage(all):settingsPage())+'</section>')+'</main></div>';
+  renderConnection(); tick();
+}
+function inboxPage() {
+  const categories=['Recebidas','Enviadas','Pendentes','Aceitas','Recusadas','Finalizadas'];
+  const list=state.requests.filter(r=>inbox==='Recebidas'?r.recipient===own():inbox==='Enviadas'?r.sender===own():inbox==='Pendentes'?['Pendente','Horário sugerido'].includes(r.status):r.status===inbox.slice(0,-1));
+  return '<div class="page-tools"><div class="segments wrap" aria-label="Filtrar solicitações">'+categories.map(k=>'<button data-action="inbox-tab"'+idAttr(k)+' aria-pressed="'+(k===inbox)+'">'+k+'</button>').join('')+'</div>'+
+    button('assign','Atribuir atividade','plus','primary')+'</div>'+
+    (list.length?'<div class="records">'+list.map(r=>'<button class="list-row" data-action="request-detail"'+idAttr(r.id)+'><span class="list-icon request-symbol">'+icon(r.kind==='Convite'?'users':r.kind==='Transferência'?'repeat':'inbox',20)+'</span><span class="row-title"><strong>'+esc(r.title)+'</strong><small>'+esc(r.kind+' · '+person(r.sender)+' → '+person(r.recipient)+(r.client?' · '+r.client:''))+'</small></span><span class="row-date">'+esc(dateLabel(r.start))+'</span><span class="pill">'+esc(r.status)+'</span>'+icon('right',17)+'</button>').join('')+'</div>':
+      blank('inbox','Nenhuma solicitação nesta seção','As atividades compartilhadas aparecerão aqui.'));
+}
+function workPage(all) {
+  const list=all.filter(a=>!a.restricted && a.category!=='meeting' && a.category!=='personal').filter(a=>
+    (!filter.client || a.client?.toLowerCase().includes(filter.client.toLowerCase()))&&(!filter.owner||a.owner===filter.owner)&&(!filter.status||a.status===filter.status)&&
+    (!filter.category||a.category===filter.category)&&(!filter.priority||a.priority===filter.priority)&&(!filter.from||a.start?.slice(0,10)>=filter.from)&&(!filter.to||(a.start && a.start.slice(0,10)<=filter.to)));
+  const select=(n,label,values)=>'<label>'+label+'<select name="'+n+'">'+options([['','Todos'],...values],filter[n]||'')+'</select></label>';
+  return '<div class="page-tools"><h2>Todos os atendimentos</h2>'+button('new','Novo agendamento','plus','primary')+'</div>'+
+    '<form class="filters" data-form="filter"><label>Cliente<input name="client" value="'+esc(filter.client||'')+'" placeholder="Nome do cliente"></label>'+select('owner','Responsável',people())+
+    select('status','Status',state.statuses)+select('priority','Prioridade',state.priorities)+select('category','Tipo',state.categories.map(c=>[c.id,c.name]))+
+    '<label>De<input type="date" name="from" value="'+esc(filter.from||'')+'"></label><label>Até<input type="date" name="to" value="'+esc(filter.to||'')+'"></label>'+
+    '<button class="secondary" type="submit">'+icon('filter',17)+'Filtrar</button>'+button('clear-filter','Limpar')+'</form>'+
+    (list.length?['Sem horário','Agendados'].map((title,i)=>{ const group=list.filter(a=>Boolean(a.start)===Boolean(i)); return group.length?'<h3 class="section-label">'+title+'</h3><div class="records">'+group.map(a=>listRow(a,true)).join('')+'</div>':''; }).join(''):blank('headset','Nenhum atendimento encontrado','Ajuste os filtros ou crie um agendamento.'));
+}
+function historyPage(all) {
+  return '<div class="page-tools"><h2>Registro de atividades</h2></div>'+
+    (state.history.length?'<ol class="history-list">'+state.history.map(l=>{
+      const a=all.find(x=>x.id===l.appointment);
+      return '<li><span class="history-icon">'+icon('history',18)+'</span><div><button class="inline" data-action="detail"'+idAttr(l.appointment)+'>'+esc(a?.title || 'Compromisso')+'</button><p>'+esc(l.message)+'</p><small>'+esc(person(l.actor)+' · '+dateLabel(l.at))+'</small></div></li>';
+    }).join('')+'</ol>':blank('history','Nenhuma atividade registrada','As alterações dos seus compromissos aparecerão aqui.'));
+}
+function settingsPage() {
+  const p=state.settings;
+  return '<div class="settings-grid"><section class="settings-card"><h2>Preferências da agenda</h2><form data-form="settings" class="form-grid">'+
+    [['start','Início da jornada'],['end','Fim da jornada'],['lunchStart','Início do almoço'],['lunchEnd','Fim do almoço']].map(([k,label])=>'<label>'+label+'<input name="'+k+'" type="time" value="'+esc(p[k])+'" required></label>').join('')+
+    '<fieldset class="full day-checks"><legend>Dias úteis</legend>'+['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map((label,i)=>'<label class="check-label"><input type="checkbox" name="days" value="'+i+'"'+checked(p.days.includes(i))+'>'+label+'</label>').join('')+'</fieldset>'+
+    '<label>Duração padrão (min)<input type="number" name="duration" min="5" max="480" value="'+p.duration+'" required></label><label>Visualização inicial<select name="view">'+options(['Dia','Semana','Mês','Lista'],p.view)+'</select></label>'+
+    '<label>Tema<select name="theme">'+options(['Claro','Escuro'],p.theme)+'</select></label>'+
+    '<label class="check-label full"><input name="private" type="checkbox"'+checked(p.private)+'> Mostrar apenas “Ocupado” para a equipe</label>'+
+    '<label class="check-label full"><input name="native" type="checkbox"'+checked(p.native)+'> Notificações do Windows ou do navegador</label>'+
+    '<label class="check-label full"><input name="sounds" type="checkbox"'+checked(p.sounds)+'> Sons de notificação</label><div class="form-error full" role="alert" hidden></div><div class="full"><button class="primary" type="submit">Salvar preferências</button></div></form></section>'+
+    '<section class="settings-card"><h2>Conta e dados</h2><p>'+esc(state.me.name)+' · '+esc(state.me.username)+'</p><div class="button-row">'+button('password','Alterar senha','lock')+button('logout','Sair','logout')+'</div>'+
+    '<h3>Exportar minha agenda</h3><div class="button-row">'+button('export','CSV','download','secondary',idAttr('csv'))+button('export','ICS','download','secondary',idAttr('ics'))+'</div>'+
+    '<h3>Conexão com o servidor</h3><p class="address">'+esc(location.origin)+'</p><div class="button-row">'+button('sync','Estado da sincronização','network')+button('server-switch','Trocar servidor','repeat')+'</div></section>'+
+    (state.me.role==='admin'?'<section class="settings-card"><div class="settings-title"><h2>Colaboradores</h2>'+button('user','Adicionar','plus','primary')+'</div>'+
+      state.users.map(u=>'<button class="setting-row" data-action="user"'+idAttr(u.id)+'><span class="person-mini">'+esc(initials(u.name))+'</span><strong>'+esc(u.name)+'</strong><small>'+esc((u.role==='admin'?'Administrador':'Colaborador')+(u.active?'':' · Inativo'))+'</small>'+icon('edit',15)+'</button>').join('')+'</section>'+
+      '<section class="settings-card"><div class="settings-title"><h2>Categorias</h2>'+button('category','Nova categoria','plus')+'</div>'+
+      state.categories.map(c=>'<button class="setting-row" data-action="category"'+idAttr(c.id)+'><span class="category-dot" style="background:'+c.color+'"></span><strong>'+esc(c.name)+'</strong>'+icon('edit',15)+'</button>').join('')+'</section>'+
+      '<section class="settings-card"><h2>Servidor e backup</h2><p>Os backups incluem o banco de dados, os anexos e as preferências.</p><div class="button-row">'+button('backup','Criar backup','download','primary')+button('system','Configurar servidor','settings')+'</div></section>':'')+'</div>';
+}
+
+function openModal(title, body, className='') {
+  if (activeMenu) { activeMenu.remove(); activeMenu=null; }
+  if (modal.open) modal.close();
+  draftKey=undefined;
+  modal.className=className;
+  modal.innerHTML='<div class="dialog-head"><h2 id="dialog-title">'+esc(title)+'</h2>'+iconButton('close','close','Fechar')+'</div><div class="dialog-content">'+body+'</div>';
+  modal.showModal();
+}
+const formError = '<div class="form-error full" role="alert" hidden></div>';
+const endForm = (label='Salvar') => formError+'<div class="form-footer full">'+button('close','Cancelar')+'<button class="primary" type="submit">'+esc(label)+'</button></div>';
+const textField = (name,label,value='',attrs='')=>'<label>'+esc(label)+'<input name="'+name+'" value="'+esc(value)+'" '+attrs+'></label>';
+const textarea = (name,label,value='')=>'<label class="full">'+esc(label)+'<textarea name="'+name+'" maxlength="4000" rows="2">'+esc(value)+'</textarea></label>';
+const selectField = (name,label,items,value,attrs='')=>'<label>'+esc(label)+'<select name="'+name+'" '+attrs+'>'+options(items,value)+'</select></label>';
+const scheduleFields = (start='',end='',required=false) => textField('start','Início',start,'type="datetime-local" '+(required?'required':''))+textField('end','Término',end,'type="datetime-local" '+(required?'required':''));
+const filesField = '<label class="full">Anexos locais<input name="files" type="file" multiple><small>Até seis arquivos de 5 MB por operação.</small></label>';
+function suggested(day=civil(date),owner=own()) {
+  const p=state.settings, duration=p.duration||60;
+  const d=new Date(day+'T12:00'), appointmentsOfDay=dayEvents(taskSet(owner,appointments()),d).filter(x=>!ended(x)).map(a=>segment(a,d));
+  const lunch={ start:minute(p.lunchStart),end:minute(p.lunchEnd) };
+  const start=minute(p.start), end=minute(p.end);
+  const first=day===civil(new Date())?Math.max(start,Math.ceil(minute(clock(new Date()))/15)*15):start;
+  for (let from=first;from+duration<=end;from+=15) {
+    if ([...appointmentsOfDay,lunch].some(t=>t.start<from+duration && t.end>from)) continue;
+    return [day+'T'+hm(from),day+'T'+hm(from+duration)];
+  }
+  const preferred=day+'T'+p.start;
+  return [preferred,localTime(new Date(+new Date(preferred)+duration*60000))];
+}
+function formAppointment(a = {}, start, { duplicate=false,assignment=false,draft=true }={}) {
+  const editing=Boolean(a.id)&&!duplicate;
+  const isNew=!editing;
+  const duration=state.settings.duration||60;
+  const suggestedTime = start?[start,localTime(new Date(+new Date(start)+duration*60000))]:suggested();
+  const key = !editing&&!duplicate&&draft ? 'draft:'+own()+':'+(assignment?'assign':'appointment') : '';
+  const saved = key && !start ? local.get(key,null) : null;
+  const value=saved || (isNew?{ ...a,title:duplicate?a.title+' (cópia)':a.title,start:suggestedTime[0],end:suggestedTime[1] }:a);
+  const recipients=assignment?people(own()):people();
+  openModal(editing?'Editar compromisso':assignment?'Atribuir atividade':duplicate?'Duplicar compromisso':'Novo agendamento',
+    '<form data-form="appointment" class="form-grid" data-id="'+esc(editing?a.id:'')+'" data-version="'+esc(editing?a.version:'')+'" data-assignment="'+assignment+'">'+
+    '<div class="full">'+textField('title','Título',value.title,'placeholder="Ex. Atendimento ao cliente" autofocus maxlength="180" required')+'</div>'+
+    selectField('category','Tipo',state.categories.map(c=>[c.id,c.name]),value.category||'service')+
+    textField('client','Cliente ou empresa',value.client,'maxlength="180"')+
+    scheduleFields(value.start,value.end)+
+    '<div class="full schedule-help">'+button('suggest','Sugerir horário livre','clock','inline')+'<label class="check-label"><input name="unscheduled" type="checkbox" data-change="unscheduled"'+checked(!value.start&&!value.end)+'> Sem horário definido</label></div>'+
+    (editing?'<div class="form-static"><span>Responsável</span><strong>'+esc(person(a.owner))+'</strong></div>':
+      selectField('owner','Responsável',recipients,value.owner&&recipients.some(([id])=>id===value.owner)?value.owner:assignment?recipients[0]?.[0]:own(),'required'))+
+    selectField('status','Status',state.statuses,value.status==='Aguardando transferência'&&isNew?'Agendado':value.status||'Agendado')+
+    '<details class="full optional"><summary>Informações adicionais</summary><div class="form-grid">'+
+    selectField('priority','Prioridade',state.priorities,value.priority||'Normal')+
+    textField('reminder','Lembrete (min antes)',value.reminder||0,'type="number" min="0" max="10080"')+
+    textarea('description','Descrição',value.description)+textarea('notes','Observações internas',value.notes)+
+    (editing?textarea('log','Adicionar ao histórico'):'')+
+    (isNew?textField('due','Prazo da atividade atribuída',value.due,'type="date"'):'')+
+    (!assignment?filesField:'')+
+    (isNew&&!assignment?'<label>Repetir<select name="step">'+options([['0','Não repetir'],['1','Diariamente'],['7','Semanalmente'],['14','A cada duas semanas']],value.step||'0')+'</select></label>'+textField('count','Total de ocorrências',value.count||2,'type="number" min="2" max="24"'):'')+
+    '</div></details>'+
+    endForm(assignment?'Enviar solicitação':'Salvar compromisso')+'</form>','drawer');
+  draftKey=key || undefined;
+  const form=modal.querySelector('form');
+  if (form.elements.unscheduled.checked) setUnscheduled(form,true);
+}
+function setUnscheduled(form,value) {
+  for (const k of ['start','end']) form.elements[k].disabled=value;
+}
+async function detail(id) {
+  const a=appointments().find(x=>x.id===id);
+  if (!a) throw new Error('Compromisso indisponível.');
+  const c=category(a.category);
+  const readonly=!a.writable || (page==='team' && team!==own() && (!compare || a.owner!==own()));
+  const properties=[['Tipo',c.name],['Horário',dateLabel(a.start)+(a.end?' até '+a.end.slice(11):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Prioridade',a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
+  openModal(a.title,
+    '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
+    (a.description?'<h3>Descrição</h3><p class="preserve">'+esc(a.description)+'</p>':'')+(a.notes?'<h3>Observações internas</h3><p class="preserve">'+esc(a.notes)+'</p>':'')+
+    (!readonly?'<div class="button-row detail-actions">'+button('edit','Editar','edit','primary',idAttr(id))+button('duplicate','Duplicar','copy','secondary',idAttr(id))+
+      (!ended(a)?button('transfer','Transferir atendimento','repeat','secondary',idAttr(id))+button('invite','Convidar','users','secondary',idAttr(id))+button('finish','Concluir','check','secondary',idAttr(id)):'')+'</div>':'')+
+    (!a.restricted?'<div id="detail-history" data-record="'+esc(id)+'"><p class="subtle">Carregando histórico…</p></div>':''));
+  if (a.restricted) return;
+  const node=modal.querySelector('#detail-history');
+  try {
+    const data=a.pending&&!state.appointments.some(x=>x.id===a.id)?{ files:[],logs:[] }:await api('appointment/'+id);
+    if (!node.isConnected) return;
+    node.innerHTML=(data.files.length?'<h3>Anexos</h3><div class="file-list">'+data.files.map(f=>'<a href="/api/attachment/'+esc(f.id)+'">'+icon('download',16)+esc(f.name)+' <small>'+Math.ceil(f.size/1024)+' KB</small></a>').join('')+'</div>':'')+
+      '<h3>Histórico do compromisso</h3>'+historyLines(data.logs);
+  } catch (error) {
+    if (!node.isConnected) return;
+    node.innerHTML='<h3>Histórico do compromisso</h3>'+historyLines(state.history.filter(l=>l.appointment===id))+'<p class="subtle">'+esc(error.message)+'</p>';
+  }
+}
+function historyLines(logs) {
+  return logs.length?'<ol class="mini-history">'+logs.map(l=>'<li><p>'+esc(l.message)+'</p><small>'+esc(person(l.actor)+' · '+dateLabel(l.at))+'</small></li>').join('')+'</ol>':'<p class="subtle">Nenhum registro disponível.</p>';
+}
+function share(a,kind) {
+  if (people(own()).length===0) throw new Error('Cadastre outro colaborador para compartilhar o compromisso.');
+  const transfer=kind==='Transferência';
+  openModal(transfer?'Transferir atendimento':'Convidar para compromisso',
+    '<p class="modal-lead">'+esc(a.title)+'</p><form data-form="share" data-id="'+esc(a.id)+'" data-version="'+a.version+'" data-kind="'+kind+'" class="form-grid">'+
+    selectField('recipient','Destinatário',people(own()),'','required')+selectField('priority','Prioridade',state.priorities,a.priority||'Normal')+
+    (transfer?scheduleFields(a.start,a.end)+textField('due','Prazo de conclusão','','type="date"')+textarea('done','O que já foi realizado')+
+      '<label class="full">O que ainda precisa ser feito<textarea name="remaining" maxlength="4000" rows="3" required></textarea></label>':'')+
+    textarea('note',transfer?'Orientações importantes':'Mensagem')+(transfer?filesField:'')+endForm(transfer?'Enviar transferência':'Enviar convite')+'</form>');
+}
+function requestDetail(r) {
+  if (!r) throw new Error('Solicitação indisponível.');
+  const pending=r.status==='Pendente'&&r.recipient===own(), proposed=r.status==='Horário sugerido'&&r.sender===own();
+  const info=[['De',person(r.sender)],['Para',person(r.recipient)],['Cliente',r.client],['Horário sugerido',dateLabel(r.start)+(r.end?' até '+r.end.slice(11):'')],['Prioridade',r.priority],['Status',r.status],['Enviada em',dateLabel(r.created)],['Prazo',r.due?r.due.split('-').reverse().join('/'):'']];
+  openModal(r.kind+' · '+r.title,'<dl class="detail-grid">'+info.filter(([,v])=>v).map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
+    [['Descrição',r.draft?.description],['Observações',r.draft?.notes],['Realizado',r.done],['A fazer',r.remaining],['Orientações',r.note]].filter(([,v])=>v).map(([k,v])=>'<h3>'+k+'</h3><p class="preserve">'+esc(v)+'</p>').join('')+
+    (r.files?.length && !['Recusada','Finalizada'].includes(r.status)?'<h3>Anexos compartilhados</h3><div class="file-list">'+r.files.map(f=>'<a href="/api/attachment/'+esc(f.id)+'">'+icon('download',16)+esc(f.name)+'</a>').join('')+'</div>':'')+
+    (r.decisions?.length?'<h3>Respostas e observações</h3><ol class="mini-history">'+r.decisions.map(d=>'<li><p>'+esc(({ accept:'Aceite',decline:'Recusa',propose:'Sugestão de horário',note:'Observação' })[d.answer]+(d.note?' · '+d.note:''))+'</p><small>'+esc(person(d.actor)+' · '+dateLabel(d.at))+'</small></li>').join('')+'</ol>':'')+
+    '<div class="button-row detail-actions">'+(pending||proposed?button('reply','Aceitar','check','primary',idAttr(r.id)+' data-answer="accept"')+
+      (pending?button('reply','Sugerir outro horário','clock','secondary',idAttr(r.id)+' data-answer="propose"'):'')+
+      button('reply','Recusar','close','secondary',idAttr(r.id)+' data-answer="decline"'):'')+
+    button('request-note','Adicionar observação','edit','secondary',idAttr(r.id))+'</div>');
+}
+function replyForm(r,answer) {
+  const accept=answer==='accept', propose=answer==='propose';
+  const checkTime=propose || accept&&r.kind!=='Convite'&&r.status==='Pendente';
+  const exempt=(accept&&r.kind==='Convite')||r.status==='Horário sugerido';
+  openModal(accept?'Aceitar solicitação':propose?'Sugerir outro horário':'Recusar solicitação',
+    '<p class="modal-lead">'+esc(r.title)+'</p><form data-form="reply" data-id="'+esc(r.id)+'" data-answer="'+esc(answer)+'" data-time="'+(checkTime&&!exempt)+'" class="form-grid">'+
+    (checkTime?scheduleFields(r.start,r.end,propose):'')+textarea('note',accept?'Observação (opcional)':'Motivo (opcional)')+endForm(accept?'Confirmar aceite':propose?'Enviar sugestão':'Confirmar recusa')+'</form>');
+}
+function showMenu(anchor, id) {
+  if (activeMenu?.dataset.id===id) { activeMenu.remove(); activeMenu=null; return; }
+  activeMenu?.remove();
+  const menu=document.createElement('div');
+  menu.className='event-menu';
+  menu.dataset.id=id; menu.setAttribute('aria-label','Ações do compromisso');
+  menu.innerHTML=[['detail','eye','Ver detalhes'],['edit','edit','Editar'],['transfer','repeat','Transferir atendimento'],['invite','users','Convidar'],
+    ['reschedule','calendar','Reagendar'],['finish','check','Concluir'],['cancel','close','Cancelar']].map(([act,i,label])=>
+    '<button data-action="'+act+'"'+idAttr(id)+' class="'+(act==='cancel'?'danger-text':'')+'">'+icon(i,17)+label+'</button>').join('');
+  document.body.append(menu);
+  const box=anchor.getBoundingClientRect();
+  menu.style.left=Math.max(8,Math.min(box.right-menu.offsetWidth,innerWidth-menu.offsetWidth-8))+'px';
+  menu.style.top=Math.max(8,Math.min(box.bottom+5,innerHeight-menu.offsetHeight-8))+'px';
+  activeMenu=menu; menu.querySelector('button').focus();
+}
+function findModal() {
+  openModal('Busca global','<label class="search-input">'+icon('search',21)+'<input id="search-input" placeholder="Buscar por título, cliente ou descrição" autocomplete="off" autofocus></label><div id="search-results"></div>');
+  searchResult('');
+}
+function searchResult(term) {
+  const node=modal.querySelector('#search-results');
+  if (!node) return;
+  const text=term.trim().toLocaleLowerCase('pt-BR');
+  if (!text) { node.innerHTML=blank('search','Busque um compromisso','Digite um título, cliente ou descrição.');return; }
+  const found=appointments().filter(a=>!a.restricted&&[a.title,a.client,a.description,person(a.owner),category(a.category).name].some(x=>x?.toLocaleLowerCase('pt-BR').includes(text))).slice(0,35);
+  node.innerHTML=found.map(a=>listRow(a,true)).join('') || blank('search','Nenhum resultado','Confira o termo e tente novamente.');
+}
+function notices() {
+  openModal('Notificações',
+    (state.notifications.length?'<div class="button-row modal-buttons">'+button('seen','Marcar todas como lidas','check')+'</div><div class="notices">'+state.notifications.map(n=>'<div class="notice '+(!n.seen?'unread':'')+'">'+icon('bell',18)+'<div><strong>'+esc(n.message)+'</strong><small>'+esc(dateLabel(n.at))+'</small></div></div>').join('')+'</div>':
+      blank('bell','Nenhuma notificação','As novidades da equipe aparecem aqui.')));
+}
+function syncPanel() {
+  openModal('Conexão e sincronização',
+    '<p>Servidor: <strong>'+esc(location.origin)+'</strong></p><p class="subtle">'+esc(net==='Offline'?'Servidor local indisponível. Os dados sincronizados anteriormente estão disponíveis neste dispositivo.':'Sessão conectada ao servidor local.')+'</p>'+
+    (queue.length?'<div class="records">'+queue.map(item=>'<div class="queue-item"><strong>'+esc(item.op.data.title || appointments().find(a=>a.id===item.target)?.title || 'Alteração')+'</strong><p class="subtle">'+esc(item.error || 'Aguardando sincronização')+'</p>'+
+      (item.error?'<div class="button-row">'+button('review-sync','Revisar alteração','edit','secondary',idAttr(item.op.id))+button('discard-sync','Descartar','close','secondary',idAttr(item.op.id))+'</div>':'')+'</div>').join('')+'</div>':'<p class="subtle">Nenhuma alteração pendente.</p>')+
+    '<div class="button-row">'+button('retry-sync','Verificar conexão','network','primary')+'</div>');
+}
+function profileForm(u) {
+  openModal(u?'Editar colaborador':'Novo colaborador','<form data-form="user" data-id="'+esc(u?.id||'')+'" class="form-grid">'+
+    textField('name','Nome',u?.name,'required maxlength="80"')+textField('username','Usuário',u?.username,'required maxlength="40"')+
+    textField('password',u?'Nova senha (opcional)':'Senha inicial','','type="password" autocomplete="new-password" minlength="10" '+(u?'':'required'))+
+    selectField('role','Perfil de acesso',[['member','Colaborador'],['admin','Administrador']],u?.role || 'member')+
+    '<label class="check-label full"><input type="checkbox" name="active"'+checked(u?.active??true)+'> Conta ativa</label>'+
+    '<label class="check-label full"><input type="checkbox" name="teamAccess"'+checked(u?.teamAccess??true)+'> Pode consultar agendas da equipe</label>'+endForm()+'</form>');
+}
+function categoryForm(c) {
+  openModal(c?'Editar categoria':'Nova categoria','<form data-form="category" data-id="'+esc(c?.id||'')+'" class="form-grid">'+
+    textField('name','Nome',c?.name,'required maxlength="60"')+textField('color','Cor',c?.color || '#0066ff','type="color" required')+endForm()+'</form>');
+}
+async function systemForm() {
+  const d=await api('system');
+  openModal('Servidor e backup','<dl class="detail-grid"><div><dt>Endereço atual</dt><dd>'+esc(location.origin)+'</dd></div><div><dt>Fuso horário</dt><dd>'+esc(d.timezone)+'</dd></div><div><dt>Transporte</dt><dd>'+(d.tls?'HTTPS':'HTTP')+'</dd></div><div><dt>Último backup</dt><dd>'+esc(d.last || 'Ainda não executado')+'</dd></div></dl>'+
+    '<form class="form-grid" data-form="backupSettings"><div class="full">'+textField('directory','Diretório de backup no servidor',d.directory,'placeholder="Padrão: dados/backups"')+'</div>'+
+    textField('days','Retenção (dias)',d.days,'type="number" min="1" max="365" required')+endForm()+'</form>');
+}
+function download(format) {
+  const records=taskSet(own(),appointments());
+  const fields=['Título','Cliente','Categoria','Início','Término','Status','Responsável'];
+  const csvSafe = x => '"'+String(x||'').replace(/^(?=[=+@\-]|\t|\r|\n)/,"'").replaceAll('"','""')+'"';
+  const ical = x => String(x||'').replaceAll('\\','\\\\').replace(/\r?\n/g,'\\n').replace(/[;,]/g,c=>'\\'+c);
+  const stamp = x => x.replace(/[-:]/g,'')+'00';
+  let content;
+  if (format==='csv') {
+    content='\uFEFF'+[fields,...records.map(a=>[a.title,a.client,category(a.category).name,a.start,a.end,a.status,person(a.owner)])].map(row=>row.map(csvSafe).join(';')).join('\r\n');
+  } else {
+    const utc = new Date().toISOString().replace(/[-:]/g,'').slice(0,15)+'Z';
+    content=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Alldev//Agenda Alldev//PT-BR','CALSCALE:GREGORIAN',...records.filter(a=>a.start&&a.status!=='Cancelado').flatMap(a=>['BEGIN:VEVENT','UID:'+a.id+'@agenda-alldev.local','DTSTAMP:'+utc,'DTSTART:'+stamp(a.start),'DTEND:'+stamp(a.end),'SUMMARY:'+ical(a.title),'DESCRIPTION:'+ical(a.description),'END:VEVENT']),'END:VCALENDAR'].join('\r\n')+'\r\n';
+  }
+  const url=URL.createObjectURL(new Blob([content],{type:format==='csv'?'text/csv;charset=utf-8':'text/calendar;charset=utf-8'}));
+  const a=document.createElement('a');
+  a.href=url;a.download='agenda-'+civil(new Date())+'.'+format;a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+async function mark(a, status) {
+  if (!a?.writable) throw new Error('Somente o responsável pode alterar este compromisso.');
+  if (status==='Cancelado'&&!window.confirm('Cancelar este compromisso?')) return;
+  await operation('edit',{ id:a.id,version:a.version,status },{ offline:true });
+  modal.close();
+  const original=a.status;
+  const reversal= !['Cancelado','Concluído'].includes(original) && a.status!=='Aguardando transferência' &&
+    !state.requests.some(r=>r.appointment===a.id && !['Recusada','Finalizada'].includes(r.status));
+  announce(status==='Concluído'?'Atendimento concluído.':'Compromisso cancelado.','ok',reversal?{ label:'Desfazer',run:async()=>{
+    try { const current=appointments().find(x=>x.id===a.id);await operation('edit',{ id:a.id,version:current.version,status:original },{ offline:true,confirmable:true });announce('Status restaurado.'); }
+    catch(error){announce(error.message,'error');}
+  }}:undefined);
+}
+function navigate(step) {
+  if (view==='Mês' && !(page==='team'&&compare)) date=monthAt(date,step);
+  else date=addDay(date,view==='Semana'&&!(page==='team'&&compare)?step*7:step);
+  mini=monthAt(date);render();
+}
+async function action(element,event) {
+  const act=element.dataset.action,id=element.dataset.id;
+  const appointment=id&&appointments().find(a=>a.id===id);
+  const request=id&&state.requests.find(r=>r.id===id);
+  if (act!=='event-menu' && activeMenu) { activeMenu.remove();activeMenu=null; }
+  switch (act) {
+    case 'nav': sidebarOpen=false;page=id;if (id==='team'&&team===own()) team=people(own())[0]?.[0]||own(); return render();
+    case 'view': view=id; return render();
+    case 'mobile': sidebarOpen=!sidebarOpen;return render();
+    case 'panel': hideSide=!hideSide;return render();
+    case 'previous': return navigate(-1);
+    case 'next': return navigate(1);
+    case 'today': date=new Date();mini=monthAt(date);return render();
+    case 'mini-prev': mini=monthAt(mini,-1);return render();
+    case 'mini-next': mini=monthAt(mini,1);return render();
+    case 'pick': case 'open-day': date=new Date(id+'T12:00');mini=monthAt(date);if(act==='open-day')view='Dia';return render();
+    case 'date': return openModal('Ir para data','<form data-form="date" class="form-grid"><div class="full">'+textField('date','Data',civil(date),'type="date" autofocus required')+'</div>'+endForm('Ir para data')+'</form>');
+    case 'new': return formAppointment();
+    case 'assign':
+      if (!people(own()).length) throw new Error('Cadastre outro colaborador para atribuir uma atividade.');
+      return formAppointment({},undefined,{ assignment:true });
+    case 'slot': {
+      const column=element.closest('.day-column');
+      const offset=event.detail?Math.floor((event.clientY-element.getBoundingClientRect().top)/Number(column.dataset.scale)/15)*15:0;
+      return formAppointment({},id.slice(0,11)+hm(minute(id.slice(11))+Math.max(0,Math.min(45,offset))));
+    }
+    case 'suggest': {
+      const form=element.form;
+      const d=form.elements.start.value.slice(0,10)||civil(date), p=form.elements.owner?.value||own();
+      const [start,end]=suggested(d,p);
+      form.elements.start.value=start;form.elements.end.value=end;
+      form.elements.unscheduled.checked=false;setUnscheduled(form,false);
+      return;
+    }
+    case 'detail': return detail(id);
+    case 'event-menu': return showMenu(element,id);
+    case 'edit': case 'reschedule':
+      if (!appointment?.writable) throw new Error('Somente o responsável pode editar.');
+      formAppointment(appointment);
+      if(act==='reschedule') modal.querySelector('[name="start"]').focus();
+      return;
+    case 'duplicate': return formAppointment(appointment,undefined,{ duplicate:true });
+    case 'transfer': return share(appointment,'Transferência');
+    case 'invite': return share(appointment,'Convite');
+    case 'finish': return mark(appointment,'Concluído');
+    case 'cancel': return mark(appointment,'Cancelado');
+    case 'request-detail': return requestDetail(request);
+    case 'request-note': return openModal('Adicionar observação','<form class="form-grid" data-form="requestNote" data-id="'+esc(id)+'"><label class="full">Observação<textarea name="note" rows="3" maxlength="4000" required autofocus></textarea></label>'+endForm('Salvar observação')+'</form>');
+    case 'reply': return replyForm(request,element.dataset.answer);
+    case 'search': return findModal();
+    case 'notifications': return notices();
+    case 'seen': await operation('seen',{}); return notices();
+    case 'inbox-tab': inbox=id;return render();
+    case 'clear-filter': filter={};return render();
+    case 'user': return profileForm(state.users.find(u=>u.id===id));
+    case 'category': return categoryForm(state.categories.find(c=>c.id===id));
+    case 'system': return systemForm();
+    case 'backup': {
+      const data=await api('backup',{},{ long:true });
+      return openModal('Backup criado','<p>Cópia salva no servidor.</p><p class="address">'+esc(data.path)+'</p>');
+    }
+    case 'password': return openModal('Alterar senha','<form class="form-grid" data-form="password">'+textField('current','Senha atual','','type="password" required autocomplete="current-password"')+
+      textField('password','Nova senha','','type="password" minlength="10" required autocomplete="new-password"')+endForm('Alterar senha')+'</form>');
+    case 'export': return download(id);
+    case 'logout': await api('logout',{});if(modal.open)modal.close();return refresh();
+    case 'server-switch':
+      if (queue.length) throw new Error('Sincronize as alterações pendentes antes de trocar de servidor.');
+      await api('logout',{});await refresh();loginView='connect';return render();
+    case 'connect': loginView='connect';return render();
+    case 'retry': return boot();
+    case 'sync': return syncPanel();
+    case 'retry-sync': await refresh();return syncPanel();
+    case 'discard-sync': {
+      const item=queue.find(x=>x.op.id===id);
+      if (!item || !window.confirm('Descartar esta alteração pendente e os ajustes seguintes do mesmo compromisso?')) return;
+      const affected=queue.slice(queue.indexOf(item)).filter(x=>x.target===item.target);
+      queue=queue.filter(x=>!affected.includes(x));saveQueue();render();return syncPanel();
+    }
+    case 'review-sync': {
+      const item=queue.find(x=>x.op.id===id);
+      if (!item) return;
+      const d=item.op.data, original=state.appointments.find(a=>a.id===d.id);
+      const nowFields=original?'Versão do servidor: '+original.title+' · '+dateLabel(original.start)+' · '+original.status:'Esse compromisso ainda não existe no servidor.';
+      return openModal('Revisar alteração offline','<p>'+esc(item.error)+'</p><p class="preserve">'+esc(nowFields)+'</p><p class="preserve">'+esc('Alteração local: '+JSON.stringify(Object.fromEntries(Object.entries(d).filter(([k])=>!['id','version','confirm'].includes(k))),null,2))+'</p><div class="button-row">'+
+        button('reapply-sync','Aplicar alteração revisada','check','primary',idAttr(id))+button('sync','Voltar')+'</div>');
+    }
+    case 'reapply-sync': {
+      if(net==='Offline')throw new Error('Reconecte ao servidor para revisar a alteração.');
+      const item=queue.find(x=>x.op.id===id);
+      if (!item) return;
+      const original=state.appointments.find(a=>a.id===item.target);
+      const { op }=item;
+      await operation(op.type,{ ...op.data, ...(op.type==='edit'?{ version:original?.version }:{}),confirm:false },{ confirmable:true });
+      queue=queue.filter(x=>x!==item);saveQueue();
+      render();syncPanel();return refresh();
+    }
+    case 'close': return modal.close();
+  }
+}
+async function readFiles(form) {
+  const files=[...(form.elements.files?.files || [])];
+  if (files.length>6||files.some(f=>f.size>5*1024**2||!f.size)) throw new Error('Selecione até seis arquivos de 5 MB, com conteúdo.');
+  return Promise.all(files.map(file=>new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onerror=()=>reject(new Error('Não foi possível ler '+file.name+'.'));
+    reader.onload=()=>resolve({name:file.name,content:String(reader.result).split(',')[1]});
+    reader.readAsDataURL(file);
+  })));
+}
+async function submit(form) {
+  const input=new FormData(form), data=Object.fromEntries(input), type=form.dataset.form;
+  if (type==='setup' || type==='login') {
+    if(type==='setup')await api('setup',data);
+    await api('login',{ username:data.username,password:data.password });
+    await refresh();
+    if (own()) connect();
+    return;
+  }
+  if (type==='connect') {
+    let url;
+    try { url=new URL(data.url.includes('://')?data.url:'https://'+data.url); } catch { throw new Error('Informe um endereço válido.'); }
+    if (!['https:','http:'].includes(url.protocol)||url.username||url.password) throw new Error('Informe um endereço HTTP ou HTTPS válido.');
+    local.set('server',url.origin);
+    location.assign(url.origin);
+    return;
+  }
+  if (type==='filter') { filter=data;render();return; }
+  if (type==='date') { date=new Date(data.date+'T12:00');mini=monthAt(date);modal.close();render();return; }
+  if (type==='appointment') {
+    const d={ ...data,id:form.dataset.id||uid(),start:data.start||'',end:data.end||'',files:await readFiles(form) };
+    if (form.dataset.id) {
+      d.version=Number(form.dataset.version);
+      await operation('edit',d,{ offline:true,confirmable:true });
+      announce('Compromisso atualizado.');
+    } else if (d.owner!==own()) {
+      if(d.files.length)throw new Error('Adicione anexos após o aceite, no compromisso atribuído.');
+      await operation('send',{ ...d,kind:'Atribuição',recipient:d.owner });
+      announce('Atividade enviada para '+person(d.owner)+'.');
+    } else if (Number(d.step)>0) {
+      await operation('recurrence',{ ...d,step:Number(d.step),count:Number(d.count) },{ confirmable:true });
+      announce('Agendamentos recorrentes criados.');
+    } else {
+      await operation('create',d,{ offline:true,confirmable:true });
+      announce('Compromisso criado.');
+    }
+    if (draftKey) local.remove(draftKey);
+  } else if (type==='share') {
+    await operation('send',{ ...data,appointment:form.dataset.id,version:Number(form.dataset.version),kind:form.dataset.kind,files:await readFiles(form) });
+    announce('Solicitação enviada.');
+  } else if (type==='reply') {
+    const answer=form.dataset.answer;
+    await operation('reply',{ id:form.dataset.id,answer,note:data.note,...(form.dataset.time==='true'?{ start:data.start||'',end:data.end||'' }:{}) },{ confirmable:true });
+    announce(answer==='accept'?'Aceite confirmado.':answer==='decline'?'Solicitação recusada.':'Sugestão enviada.');
+  } else if (type==='requestNote') {
+    await operation('requestNote',{id:form.dataset.id,note:data.note});
+    announce('Observação salva.');
+  } else if (type==='settings') {
+    if(data.native==='on') {
+      if (!window.Notification || await Notification.requestPermission()!=='granted') throw new Error('Permita notificações nas configurações do navegador ou desmarque a opção.');
+    }
+    await operation('settings',{ ...data,duration:Number(data.duration),days:input.getAll('days').map(Number),native:data.native==='on',sounds:data.sounds==='on',private:data.private==='on' });
+    view=state.settings.view;
+    announce('Preferências salvas.');
+  } else if (type==='user') {
+    await operation('user',{ ...data,id:form.dataset.id||undefined,active:data.active==='on',teamAccess:data.teamAccess==='on' });
+    await refresh();announce('Colaborador salvo.');
+  } else if(type==='category') {
+    await operation('category',{ ...data,id:form.dataset.id||undefined });announce('Categoria salva.');
+  } else if(type==='backupSettings') {
+    await operation('backupSettings',{ ...data,days:Number(data.days) });announce('Configuração de backup salva.');
+  } else if(type==='password') {
+    await operation('password',data);
+    await refresh();announce('Senha atualizada. Entre novamente.');
+  }
+  if(modal.open)modal.close();
+  render();
+}
+document.addEventListener('click',event=>{
+  const element=event.target.closest('[data-action]');
+  if (!element) { if(!event.target.closest('.event-menu')){activeMenu?.remove();activeMenu=null;}return; }
+  void action(element,event).catch(error=>announce(error.message,'error'));
+});
+document.addEventListener('submit',event=>{
+  const form=event.target;
+  if(!form.dataset.form)return;
+  event.preventDefault();
+  if(form.dataset.busy)return;
+  form.dataset.busy='true';
+  const submitButton=form.querySelector('[type="submit"]'), output=form.querySelector('.form-error');
+  if(submitButton)submitButton.disabled=true;
+  if(output)output.hidden=true;
+  void submit(form).catch(error=>{
+    if(output){output.textContent=error.message;output.hidden=false;}else announce(error.message,'error');
+  }).finally(()=>{delete form.dataset.busy;if(submitButton)submitButton.disabled=false;});
+});
+document.addEventListener('input',event=>{
+  const el=event.target;
+  if(el.id==='search-input')searchResult(el.value);
+  if(draftKey&&el.form?.dataset.form==='appointment'){
+    const data=Object.fromEntries(new FormData(el.form));delete data.files;try{local.set(draftKey,data);}catch{}
+  }
+});
+document.addEventListener('change',event=>{
+  const el=event.target;
+  if(el.dataset.change==='presence')void operation('settings',{presence:el.value}).catch(error=>announce(error.message,'error'));
+  if(el.dataset.change==='team'){team=el.value;render();}
+  if(el.dataset.change==='compare'){compare=el.checked;render();}
+  if(el.dataset.change==='unscheduled')setUnscheduled(el.form,el.checked);
+});
+document.addEventListener('keydown',event=>{
+  if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&own()){ event.preventDefault();findModal();return; }
+  if(event.key==='Escape'&&activeMenu){activeMenu.remove();activeMenu=null;return;}
+  if(modal.open||event.target.closest('input,select,textarea,[contenteditable]')||!own())return;
+  if(event.key.toLowerCase()==='n'&&!event.ctrlKey&&!event.metaKey&&!event.altKey){event.preventDefault();formAppointment();}
+  if(event.target.dataset.resize && ['ArrowUp','ArrowDown'].includes(event.key)){
+    event.preventDefault();
+    const a=appointments().find(x=>x.id===event.target.dataset.resize);
+    if(a) void reschedule(a,a.start,localTime(new Date(+new Date(a.end)+(event.key==='ArrowDown'?15:-15)*60000)));
+  }
+});
+modal.addEventListener('click',event=>{if(event.target===modal){const r=modal.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)modal.close();}});
+modal.addEventListener('close',()=>{ if(!modal.open)draftKey=undefined; });
+async function reschedule(a,start,end) {
+  if(end<=start){announce('A duração mínima é de 15 minutos.','error');return;}
+  if(start===a.start&&end===a.end)return;
+  try {
+    await operation('edit',{ id:a.id,version:a.version,start,end },{offline:true,confirmable:true});
+    announce('Horário atualizado.','ok',{label:'Desfazer',run:async()=>{
+      try {const current=appointments().find(x=>x.id===a.id);await operation('edit',{id:a.id,version:current.version,start:a.start,end:a.end},{offline:true,confirmable:true});announce('Horário restaurado.');}
+      catch(error){announce(error.message,'error');}
+    }});
+  } catch(error){announce(error.message,'error');render();}
+}
+document.addEventListener('dragstart',event=>{
+  const card=event.target.closest('.event-card[draggable]');
+  if(!card||event.target.closest('[data-resize]'))return;
+  const offset=Number(card.closest('.day-column').dataset.scale);
+  const grab=Math.round((event.clientY-card.getBoundingClientRect().top)/offset/15)*15;
+  event.dataTransfer.setData('text/plain',JSON.stringify({ id:card.dataset.id,grab }));
+  event.dataTransfer.effectAllowed='move';
+  requestAnimationFrame(()=>card.classList.add('dragging'));
+});
+document.addEventListener('dragover',event=>{
+  const column=event.target.closest('.day-column[data-editable="true"]');
+  if(column&&document.querySelector('.event-card.dragging')){event.preventDefault();event.dataTransfer.dropEffect='move';}
+});
+document.addEventListener('dragend',()=>document.querySelector('.event-card.dragging')?.classList.remove('dragging'));
+document.addEventListener('drop',event=>{
+  const column=event.target.closest('.day-column[data-editable="true"]');
+  if(!column||!document.querySelector('.event-card.dragging'))return;
+  event.preventDefault();
+  let data;
+  try{data=JSON.parse(event.dataTransfer.getData('text/plain'));}catch{return;}
+  const a=appointments().find(x=>x.id===data.id);
+  if(!a?.writable)return;
+  const duration=+new Date(a.end)-+new Date(a.start);
+  const min=Math.round((event.clientY-column.getBoundingClientRect().top)/Number(column.dataset.scale)/15)*15+Number(column.dataset.first)-data.grab;
+  const start=column.dataset.day+'T'+hm(Math.max(0,Math.min(1425,min)));
+  document.querySelector('.event-card.dragging')?.classList.remove('dragging');
+  void reschedule(a,start,localTime(new Date(+new Date(start)+duration)));
+});
+document.addEventListener('pointerdown',event=>{
+  const handle=event.target.closest('[data-resize]');
+  if(!handle)return;
+  event.preventDefault();const card=handle.closest('.event-card'), a=appointments().find(x=>x.id===handle.dataset.resize);
+  if(!a)return;
+  resize={ card,a,start:event.clientY,px:card.getBoundingClientRect().height,scale:Number(card.closest('.day-column').dataset.scale),delta:0 };
+  handle.setPointerCapture(event.pointerId);
+});
+document.addEventListener('pointermove',event=>{
+  if(!resize)return;
+  resize.delta=Math.round((event.clientY-resize.start)/resize.scale/15)*15;
+  resize.card.style.setProperty('--height',Math.max(25,resize.px+resize.delta*resize.scale)+'px');
+});
+function endResize(commit) {
+  if(!resize)return;
+  const {a,delta}=resize;resize=null;render();
+  if(commit&&delta)void reschedule(a,a.start,localTime(new Date(+new Date(a.end)+delta*60000)));
+}
+document.addEventListener('pointerup',()=>endResize(true));
+document.addEventListener('pointercancel',()=>endResize(false));
+window.addEventListener('online',()=>{ if (own())void refresh(); });
+window.addEventListener('focus',()=>{ if (own())void refresh(); });
+async function boot() {
+  try {
+    const health=await api('health');
+    loginView=health.setup?'setup':'login';
+    if(health.setup){net='Conectado';render();return;}
+    await refresh();
+    if(own())connect();
+  } catch(error) {
+    if(error.offline){loginView='connect';await refresh();if(own())connect();}
+    else{loginView='connect';render();announce(error.message,'error');}
+  }
+}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+setInterval(tick,20000);
+void boot();
