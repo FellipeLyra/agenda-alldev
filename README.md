@@ -36,7 +36,7 @@ O assistente usa a porta 41777 na Ethernet com endereço IPv4 privado e perfil *
 
 #### Configuração manual
 
-O servidor só aceita conexões externas ao próprio computador com TLS configurado. Defina um nome de host resolvível na rede ou um endereço reservado no DHCP para que o endereço permaneça estável. A versão atual usa conexão manual por endereço, IP e porta.
+O servidor só aceita conexões externas ao próprio computador com TLS configurado. Defina um nome de host resolvível na rede ou um endereço reservado no DHCP para que o endereço permaneça estável. Na configuração manual, informe aos colegas o nome de host ou o IP e a porta do servidor.
 
 1. No computador servidor, entre como administrador e use **Configurações → Servidor e backup → Encerrar servidor**. A opção aparece ao abrir a Agenda pelo endereço local do computador, como **http://127.0.0.1:41777**. Em uma execução feita com **npm start**, também é possível usar Ctrl+C no terminal.
 2. Se sua empresa já tem uma autoridade certificadora interna, solicite um certificado de servidor com o nome de rede e o SAN correspondente ao endereço usado pelos clientes. Inclua **localhost** no SAN se for usar o atalho padrão do computador servidor. Coloque os arquivos PEM no diretório **dados** e crie **servidor.json** nesse mesmo diretório. Também há suporte a PFX.
