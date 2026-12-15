@@ -1,0 +1,549 @@
+import { createServer as http } from 'node:http';
+import { createServer as https } from 'node:https';
+import { argon2Sync, createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { DatabaseSync, backup } from 'node:sqlite';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isCivilMinute, shiftCivilDay } from './public/calendar-core.js';
+
+const root = fileURLToPath(new URL('.', import.meta.url));
+const dir = resolve(process.env.ALLDEV_DATA || join(root, 'dados'));
+mkdirSync(dir, { recursive: true });
+const configPath = join(dir, 'servidor.json');
+const config = existsSync(configPath) ? JSON.parse(readFileSync(configPath, 'utf8').replace(/^\uFEFF/, '')) : {};
+const tls = config.pfx ? { pfx:readFileSync(resolve(dir,config.pfx)),passphrase:readFileSync(resolve(dir,config.pfxPasswordFile),'utf8').trim() } :
+  config.cert && config.key ? { cert:readFileSync(resolve(dir,config.cert)),key:readFileSync(resolve(dir,config.key)) } : null;
+const dbPath = join(dir, 'agenda.sqlite');
+const db = new DatabaseSync(dbPath);
+db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000');
+const query = (sql, ...args) => db.prepare(sql).all(...args);
+const one = (sql, ...args) => db.prepare(sql).get(...args);
+const run = (sql, ...args) => db.prepare(sql).run(...args);
+const json = JSON.stringify;
+const parse = JSON.parse;
+function transaction(work) {
+  db.exec('BEGIN IMMEDIATE');
+  try { const result = work(); db.exec('COMMIT'); return result; }
+  catch (error) { db.exec('ROLLBACK'); throw error; }
+}
+if (!one('PRAGMA user_version').user_version) transaction(() => {
+  db.exec(readFileSync(join(root, 'schema.sql'), 'utf8'));
+  db.exec('PRAGMA user_version=1');
+  for (const [id, name, color, icon] of [
+    ['service','Atendimento','#0066ff','headset'], ['meeting','Reunião','#7547ea','users'],
+    ['return','Retorno ao cliente','#059669','repeat'], ['support','Suporte técnico','#ea790a','monitor'],
+    ['training','Treinamento','#0891b2','book'], ['task','Tarefa interna','#d24487','check'],
+    ['personal','Compromisso pessoal','#64748b','coffee'], ['other','Outros','#4f62ae','calendar']
+  ]) run('INSERT INTO categories VALUES (?,?)', id, json({ name, color, icon }));
+});
+const statuses = ['Agendado','Em andamento','Aguardando retorno','Aguardando transferência','Transferido','Concluído','Cancelado'];
+const priorities = ['Baixa','Normal','Alta','Urgente'];
+const clean = (v, max = 4000) => typeof v === 'string' ? v.trim().slice(0, max) : '';
+const now = () => new Date().toISOString();
+const hid = (s) => createHash('sha256').update(s).digest('hex');
+const user = (id) => {
+  const row = one('SELECT id,username,data FROM users WHERE id=?', id);
+  return row && { id: row.id, username: row.username, ...parse(row.data) };
+};
+const defaults = { start:'08:00', end:'18:00', lunchStart:'12:00', lunchEnd:'13:00', days:[1,2,3,4,5], duration:60, view:'Dia', theme:'Claro', presence:'Disponível', native:false, sounds:false, private:false };
+const settings = (id) => ({ ...defaults, ...parse(one('SELECT data FROM user_settings WHERE user_id=?', id)?.data || '{}') });
+const clients = new Map();
+const rates = new Map();
+const terminal = (a) => ['Concluído','Cancelado'].includes(a.status);
+function fail(status, message, data = {}) { throw Object.assign(new Error(message), { status, data }); }
+function required(test, message) { if (!test) fail(400, message); }
+function admin(u) { if (u.role !== 'admin') fail(403, 'Operação reservada a administradores.'); }
+function secret(password, salt = randomBytes(16)) {
+  const hash = argon2Sync('argon2id', { message: Buffer.from(password), nonce: salt, parallelism: 1, memory: 19456, passes: 2, tagLength: 32 });
+  return salt.toString('hex') + ':' + hash.toString('hex');
+}
+function saveUser(data, id) {
+  const name = clean(data.name, 80), username = clean(data.username, 40).toLowerCase();
+  const password = clean(data.password, 256);
+  required(name && /^[a-z0-9._-]{3,40}$/.test(username), 'Informe um nome e um usuário válido.');
+  required((id && !password) || password.length >= 10, 'A senha precisa ter pelo menos 10 caracteres.');
+  const current = id && user(id);
+  if (id && !current) fail(404, 'Colaborador indisponível.');
+  if (one('SELECT id FROM users WHERE username=? AND id<>?', username, id || '')) fail(409, 'Nome de usuário em uso.');
+  const profile = { name, role: data.role === 'admin' ? 'admin' : 'member', active: data.active !== false, teamAccess:data.teamAccess !== false };
+  if (current?.role === 'admin' && (!profile.active || profile.role !== 'admin')) {
+    const other = query('SELECT data FROM users WHERE id<>?', id).some(row => { const u = parse(row.data); return u.role === 'admin' && u.active; });
+    required(other, 'Mantenha pelo menos um administrador ativo.');
+  }
+  if (id) {
+    run('UPDATE users SET username=?, data=? WHERE id=?', username, json(profile), id);
+    if (password) run('UPDATE users SET password=? WHERE id=?', secret(password), id);
+    if (password || !profile.active) run('DELETE FROM sessions WHERE user_id=?', id);
+    return id;
+  }
+  const created = randomUUID();
+  run('INSERT INTO users VALUES (?,?,?,?)', created, username, secret(password), json(profile));
+  return created;
+}
+function auth(req) {
+  const token = /(?:^|; )agenda=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+  if (!token) return;
+  const session = one('SELECT user_id FROM sessions WHERE id=? AND expires>?', hid(token), Date.now());
+  const u = session && user(session.user_id);
+  if (u?.active) return u;
+}
+function decode(row) {
+  return row && { ...parse(row.data), id:row.id, owner:row.owner, start:row.start, end:row.finish, version:row.version };
+}
+const get = (id) => decode(one('SELECT * FROM appointments WHERE id=?', id));
+const members = (id) => query('SELECT user_id FROM appointment_participants WHERE appointment=?', id).map(x => x.user_id);
+const participant = (id, who) => Boolean(one('SELECT 1 FROM appointment_participants WHERE appointment=? AND user_id=?', id, who));
+function involved(a, who) {
+  return a.owner === who || participant(a.id, who) ||
+    Boolean(one("SELECT 1 FROM activity_requests r WHERE r.appointment=? AND (r.sender=? OR r.recipient=?) AND EXISTS (SELECT 1 FROM json_each(r.data,'$.decisions') WHERE json_extract(value,'$.answer')='accept')", a.id, who, who));
+}
+function own(u, id, version) {
+  const a = get(id);
+  if (!a || a.owner !== u.id) fail(403, 'Somente o responsável pode alterar o compromisso.');
+  if (version !== undefined && a.version !== version) fail(409, 'O compromisso foi alterado. Confira a versão atual antes de tentar novamente.', { syncConflict:true });
+  return a;
+}
+function log(u, id, message) { run('INSERT INTO activity_logs(appointment,actor,at,message) VALUES (?,?,?,?)', id, u.id, now(), message); }
+function notify(id, message, dedupe = null) {
+  run('INSERT OR IGNORE INTO notifications(user_id,at,message,dedupe) VALUES (?,?,?,?)', id, now(), message, dedupe);
+}
+function roomChanged() { for (const res of clients.keys()) res.write('event: change\ndata: {}\n\n'); }
+function schedule(start, end) {
+  if (!start && !end) return { start:'', end:'' };
+  required(isCivilMinute(start) && isCivilMinute(end) && end > start, 'Informe data e horários válidos. O término deve ser posterior ao início.');
+  return { start, end };
+}
+function conflicts(owner, { start, end, id }, confirmed) {
+  if (!start || confirmed) return;
+  const collisions = query('SELECT a.* FROM appointments a WHERE (a.owner=? OR EXISTS (SELECT 1 FROM appointment_participants p WHERE p.appointment=a.id AND p.user_id=?)) AND a.id<>? AND a.start<? AND a.finish>?', owner, owner, id || '', end, start).map(decode).filter(a => !terminal(a));
+  if (collisions.length) fail(409, 'Sobreposição com ' + collisions.map(a => a.title).join(', ') + '.', { overlap:true });
+}
+function details(input, previous = {}) {
+  const title = clean(input.title ?? previous.title, 180);
+  const category = clean(input.category ?? previous.category, 80);
+  required(title && one('SELECT id FROM categories WHERE id=?', category), 'Informe o título e um tipo válido.');
+  const status = input.status ?? previous.status ?? 'Agendado';
+  const priority = input.priority ?? previous.priority ?? 'Normal';
+  required(statuses.includes(status) && priorities.includes(priority), 'Status ou prioridade inválidos.');
+  return { title, category, status, priority, client:clean(input.client ?? previous.client, 180),
+    description:clean(input.description ?? previous.description), notes:clean(input.notes ?? previous.notes),
+    reminder:Math.max(0, Math.min(10080, Number(input.reminder ?? previous.reminder) || 0)),
+    transferFrom:previous.transferFrom || '', created:previous.created || now() };
+}
+function persist(id, owner, time, data, version) {
+  run('INSERT INTO appointments VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,start=excluded.start,finish=excluded.finish,version=excluded.version,data=excluded.data',
+    id, owner, time.start, time.end, version, json(data));
+}
+function attachments(id, files) {
+  if (!Array.isArray(files)) return [];
+  required(files.length <= 6, 'Selecione até seis anexos por operação.');
+  const added=[];
+  for (const f of files) {
+    required(clean(f.name, 180) && typeof f.content === 'string', 'Anexo inválido.');
+    const bytes = Buffer.from(f.content, 'base64');
+    required(bytes.length > 0 && bytes.length <= 5 * 1024 ** 2, 'Cada anexo deve ter até 5 MB.');
+    const file={ id:randomUUID(),name:clean(f.name,180),size:bytes.length };
+    run('INSERT INTO attachments VALUES (?,?,?,?)', file.id, id, file.name, bytes);
+    added.push(file);
+  }
+  return added;
+}
+function requestRecord(row) { return { ...parse(row.data), id:row.id, appointment:row.appointment, sender:row.sender, recipient:row.recipient, status:row.status }; }
+function categoryStart(d) {
+  const start = d.start || '', end = d.end || '';
+  return schedule(start, end);
+}
+function create(u, input) {
+  const id = input.id || randomUUID();
+  required(/^[0-9a-f-]{36}$/i.test(id), 'Identificador inválido.');
+  if (get(id)) fail(409, 'Identificador de compromisso já utilizado.', { syncConflict:true });
+  const time = categoryStart(input), data = details(input);
+  conflicts(u.id, { ...time, id }, input.confirm);
+  persist(id, u.id, time, data, 1);
+  attachments(id, input.files);
+  log(u, id, 'Compromisso criado.');
+  return id;
+}
+function send(u, d) {
+  required(['Atribuição','Transferência','Convite'].includes(d.kind), 'Tipo de solicitação inválido.');
+  const recipient = user(d.recipient);
+  required(recipient?.active && recipient.id !== u.id, 'Selecione outro colaborador ativo.');
+  const isAssignment = d.kind === 'Atribuição';
+  const a = isAssignment ? null : own(u, d.appointment, d.version);
+  if (a && terminal(a)) fail(409, 'O compromisso já foi encerrado.');
+  if (d.kind === 'Convite' && participant(a.id, recipient.id)) fail(409, 'O colaborador já participa deste compromisso.');
+  if (a) {
+    const duplicates = query("SELECT * FROM activity_requests WHERE appointment=? AND status IN ('Pendente','Horário sugerido')", a.id).map(requestRecord);
+    if (duplicates.some(r => r.kind === d.kind && (d.kind === 'Transferência' || r.recipient === recipient.id))) fail(409, 'Já existe uma solicitação pendente.');
+  }
+  const time = a && d.kind === 'Convite' ? schedule(a.start,a.end) : categoryStart(d);
+  const draft = isAssignment ? details(d) : null;
+  if (d.kind === 'Transferência') required(clean(d.remaining), 'Informe o que ainda precisa ser feito.');
+  const id = randomUUID();
+  const files = a ? attachments(a.id,d.files) : [];
+  const record = { kind:d.kind, ...time, title:a?.title ?? draft.title, client:a?.client ?? draft.client, draft, files,
+    note:clean(d.note), done:clean(d.done), remaining:clean(d.remaining), due:clean(d.due,10),
+    priority:priorities.includes(d.priority) ? d.priority : a?.priority || 'Normal', created:now(), originalStatus:a?.status };
+  run('INSERT INTO activity_requests VALUES (?,?,?,?,?,?)', id, a?.id || null, u.id, recipient.id, 'Pendente', json(record));
+  if (d.kind === 'Transferência') {
+    run('INSERT INTO transfers VALUES (?)', id);
+    persist(a.id,a.owner,a,{ ...details({},a),status:'Aguardando transferência' },a.version+1);
+  }
+  if (a) {
+    log(u,a.id,d.kind + ' solicitada para ' + recipient.name + '.' + [record.done,record.remaining,record.note].filter(Boolean).map(x => ' ' + x).join(''));
+  }
+  notify(recipient.id,d.kind + ' recebida de ' + u.name + ' · ' + record.title);
+  return id;
+}
+function reply(u,d) {
+  const row = one('SELECT * FROM activity_requests WHERE id=?',d.id);
+  if (!row) fail(404,'Solicitação indisponível.');
+  const r = requestRecord(row);
+  const needsSender = r.status === 'Horário sugerido';
+  if (!['Pendente','Horário sugerido'].includes(r.status) || u.id !== (needsSender ? r.sender : r.recipient)) fail(403,'Esta solicitação não está disponível para resposta.');
+  required(['accept','decline','propose'].includes(d.answer),'Resposta inválida.');
+  const note = clean(d.note);
+  const decision = { answer:d.answer, note, actor:u.id, at:now() };
+  const next = { ...parse(row.data), decisions:[...(r.decisions || []), decision] };
+  const a = r.appointment && get(r.appointment);
+  let state = 'Recusada', id = r.appointment;
+  if (d.answer === 'propose') {
+    required(!needsSender,'Responda à sugestão com aceite ou recusa.');
+    const time = schedule(d.start,d.end);
+    required(time.start,'Informe o horário sugerido.');
+    Object.assign(next,time);
+    state = 'Horário sugerido';
+  }
+  if (d.answer === 'accept') {
+    if (!user(r.recipient)?.active) fail(409,'O destinatário está inativo.');
+    const time = Object.hasOwn(d,'start') ? schedule(d.start,d.end) : schedule(r.start,r.end);
+    if (a && (a.owner !== r.sender || terminal(a))) fail(409,'O compromisso mudou e a solicitação não pode mais ser aceita.');
+    if (a && r.kind === 'Convite' && !needsSender && (a.start !== r.start || a.end !== r.end)) fail(409,'O horário foi alterado. Peça ao responsável um novo convite.');
+    conflicts(r.recipient,{ ...time,id },d.confirm);
+    if (r.kind === 'Atribuição') {
+      id = randomUUID();
+      persist(id,r.recipient,time,r.draft,1);
+      log(u,id,'Atividade atribuída por ' + user(r.sender).name + ' e aceita.' + (note ? ' ' + note : ''));
+    } else if (r.kind === 'Transferência') {
+      persist(id,r.recipient,time,{ ...details({},a), status:'Transferido', priority:r.priority, transferFrom:r.sender },a.version+1);
+      log(u,id,'Transferência aceita. Responsável anterior: ' + user(r.sender).name + '.' + (note ? ' ' + note : ''));
+      closeRequests(u,a,'Responsável alterado.',r.id);
+    } else {
+      if (needsSender) {
+        for (const who of [a.owner,...members(id)]) conflicts(who,{ ...time,id },d.confirm);
+        persist(id,a.owner,time,details({},a),a.version+1);
+        for (const who of members(id)) notify(who,'Horário alterado · ' + a.title);
+        closeRequests(u,a,'Horário alterado.',r.id,'Convite');
+      }
+      run('INSERT OR IGNORE INTO appointment_participants VALUES (?,?)',id,r.recipient);
+      log(u,id,'Convite aceito por ' + user(r.recipient).name + '.' + (note ? ' ' + note : ''));
+    }
+    state = 'Aceita';
+  } else if (d.answer === 'decline' && a) {
+    if (r.kind === 'Transferência' && a.owner === r.sender && a.status === 'Aguardando transferência') {
+      persist(a.id,a.owner,a,{ ...details({},a),status:r.originalStatus },a.version+1);
+    }
+    log(u,a.id,r.kind + ' recusada.' + (note ? ' ' + note : ''));
+  } else if (d.answer === 'propose' && a) {
+    log(u,a.id,'Novo horário sugerido: ' + next.start + '.' + (note ? ' ' + note : ''));
+  }
+  run('UPDATE activity_requests SET appointment=?, status=?, data=? WHERE id=?',id,state,json(next),r.id);
+  notify(needsSender ? r.recipient : r.sender,r.kind + ' · ' + state + ' · ' + r.title);
+  return id;
+}
+function closeRequests(u,a,reason,except = '',kind = '') {
+  for (const row of query("SELECT * FROM activity_requests WHERE appointment=? AND id<>? AND status IN ('Pendente','Horário sugerido')",a.id,except)) {
+    const r = requestRecord(row);
+    if (kind && r.kind !== kind) continue;
+    run("UPDATE activity_requests SET status='Finalizada' WHERE id=?",r.id);
+    log(u,a.id,r.kind + ' encerrada. ' + reason);
+    notify(r.recipient,r.kind + ' encerrada · ' + a.title);
+  }
+}
+function requestNote(u,d) {
+  const row=one('SELECT * FROM activity_requests WHERE id=? AND (sender=? OR recipient=?)',d.id,u.id,u.id);
+  if (!row) fail(404,'Solicitação indisponível.');
+  const note=clean(d.note);
+  required(note,'Digite uma observação.');
+  const r=requestRecord(row);
+  const data={ ...parse(row.data), decisions:[...(r.decisions || []),{ answer:'note',note,actor:u.id,at:now() }] };
+  run('UPDATE activity_requests SET data=? WHERE id=?',json(data),r.id);
+  if (r.appointment) log(u,r.appointment,'Observação na solicitação: '+note);
+  notify(r.sender===u.id?r.recipient:r.sender,'Nova observação de '+u.name+' · '+r.title);
+  return true;
+}
+function change(u,d) {
+  required(Number.isInteger(d.version),'Versão do compromisso obrigatória.');
+  const a = own(u,d.id,d.version);
+  const data = details(d,a);
+  const time = Object.hasOwn(d,'start') ? categoryStart(d) : schedule(a.start,a.end);
+  const moved = time.start !== a.start || time.end !== a.end;
+  if (!terminal(data) && (moved || terminal(a))) {
+    for (const who of [u.id,...members(a.id)]) conflicts(who,{ ...time,id:a.id },d.confirm);
+  }
+  if (!terminal(data)) {
+    const pending = one("SELECT 1 FROM transfers t JOIN activity_requests r ON r.id=t.request WHERE r.appointment=? AND r.status IN ('Pendente','Horário sugerido')",a.id);
+    if (pending) required(data.status === a.status,'Responda à transferência pendente antes de alterar o status.');
+    if (!pending) required(data.status !== 'Aguardando transferência' || a.status === data.status,'Use a ação Transferir atendimento.');
+  }
+  persist(a.id,u.id,time,data,a.version+1);
+  attachments(a.id,d.files);
+  const changes = [];
+  if (moved) changes.push('Horário alterado de ' + (a.start || 'sem horário') + ' para ' + (time.start || 'sem horário') + '.');
+  if (data.status !== a.status) changes.push('Status: ' + a.status + ' → ' + data.status + '.');
+  if (d.log) changes.push('Observação: ' + clean(d.log));
+  log(u,a.id,changes.join(' ') || 'Informações atualizadas.');
+  if (moved || data.title !== a.title || data.status !== a.status) {
+    for (const who of members(a.id)) notify(who,'Compromisso atualizado · ' + data.title);
+  }
+  if (moved) closeRequests(u,a,'Horário alterado.','', 'Convite');
+  if (terminal(data) && !terminal(a)) {
+    closeRequests(u,a,'Compromisso encerrado.');
+    for (const row of query("SELECT id,sender,recipient FROM activity_requests WHERE appointment=? AND status='Aceita'",a.id)) {
+      run("UPDATE activity_requests SET status='Finalizada' WHERE id=?",row.id);
+      for (const who of new Set([row.sender,row.recipient])) if (who !== u.id) notify(who,data.status + ' por ' + u.name + ' · ' + data.title,'final:' + a.id + ':' + (a.version+1));
+    }
+  }
+  return a.id;
+}
+function state(u) {
+  const roster = query('SELECT id,username,data FROM users ORDER BY username').map(row => ({ id:row.id, username:row.username, ...parse(row.data), presence:settings(row.id).presence }));
+  const appointments = query('SELECT * FROM appointments ORDER BY start,id').map(decode).flatMap(a => {
+    if (involved(a,u.id)) return [{ ...a, participants:members(a.id), writable:a.owner === u.id }];
+    if (!a.start || terminal(a) || (u.role !== 'admin' && u.teamAccess === false)) return [];
+    const hidden = settings(a.owner).private || a.category === 'personal';
+    return [{ id:a.id, owner:a.owner, start:a.start, end:a.end, title:hidden ? 'Ocupado' : a.title, category:hidden ? 'personal' : a.category, status:hidden ? '' : a.status, participants:members(a.id), restricted:true }];
+  });
+  return { me:u, settings:settings(u.id), users:roster.map(({ username, ...row }) => u.role === 'admin' ? { ...row,username } : row),
+    categories:query('SELECT * FROM categories ORDER BY rowid').map(row => ({ id:row.id,...parse(row.data) })),
+    appointments, requests:query('SELECT * FROM activity_requests WHERE sender=? OR recipient=? ORDER BY rowid DESC',u.id,u.id).map(requestRecord),
+    notifications:query('SELECT id,at,message,seen FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 100',u.id),
+    history:query('SELECT * FROM activity_logs ORDER BY id DESC LIMIT 2000').filter(l => { const a = appointments.find(x => x.id === l.appointment); return a && !a.restricted; }).slice(0,300),
+    statuses, priorities };
+}
+const sys = (key) => one('SELECT value FROM system_settings WHERE key=?',key)?.value;
+const setSys = (key,value) => run('INSERT INTO system_settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,value);
+function act(u,op) {
+  const d = op.data || {};
+  switch (op.type) {
+    case 'create': return create(u,d);
+    case 'recurrence': {
+      const count = Number(d.count);
+      required(Number.isInteger(count) && count >= 2 && count <= 24 && [1,7,14].includes(d.step),'Recorrência inválida.');
+      required(isCivilMinute(d.start) && isCivilMinute(d.end),'Informe o horário da recorrência.');
+      return Array.from({ length:count },(_,i) => create(u,{ ...d,id:i ? undefined : d.id,start:shiftCivilDay(d.start,i*d.step),end:shiftCivilDay(d.end,i*d.step) }));
+    }
+    case 'edit': return change(u,d);
+    case 'send': return send(u,d);
+    case 'reply': return reply(u,d);
+    case 'requestNote': return requestNote(u,d);
+    case 'seen': run('UPDATE notifications SET seen=1 WHERE user_id=?',u.id); return true;
+    case 'settings': {
+      const p = { ...settings(u.id) };
+      for (const k of ['start','end','lunchStart','lunchEnd']) if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(d[k])) p[k] = d[k];
+      required(p.start < p.end && p.lunchStart <= p.lunchEnd,'Confira os horários da jornada.');
+      if (Number.isInteger(d.duration) && d.duration >= 5 && d.duration <= 480) p.duration = d.duration;
+      if (Array.isArray(d.days) && d.days.every(x => Number.isInteger(x) && x >= 0 && x <= 6)) p.days = [...new Set(d.days)];
+      for (const [k,values] of Object.entries({ view:['Dia','Semana','Mês','Lista'], theme:['Claro','Escuro'], presence:['Disponível','Ocupado','Ausente'] })) if (values.includes(d[k])) p[k] = d[k];
+      for (const k of ['native','sounds','private']) if (typeof d[k] === 'boolean') p[k] = d[k];
+      run('INSERT INTO user_settings VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data',u.id,json(p));
+      return p;
+    }
+    case 'password': {
+      const old = one('SELECT password FROM users WHERE id=?',u.id).password;
+      const calculated = secret(clean(d.current,256),Buffer.from(old.split(':')[0],'hex'));
+      required(timingSafeEqual(Buffer.from(old),Buffer.from(calculated)),'A senha atual está incorreta.');
+      const next = clean(d.password,256);
+      required(next.length >= 10,'A nova senha precisa ter pelo menos 10 caracteres.');
+      run('UPDATE users SET password=? WHERE id=?',secret(next),u.id);
+      run('DELETE FROM sessions WHERE user_id=?',u.id);
+      return true;
+    }
+    case 'user': admin(u); return saveUser(d,d.id);
+    case 'category': {
+      admin(u);
+      required(clean(d.name,60) && /^#[a-f0-9]{6}$/i.test(d.color),'Informe o nome e uma cor válida.');
+      const id = d.id || randomUUID();
+      const old = one('SELECT data FROM categories WHERE id=?',id);
+      run('INSERT INTO categories VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',id,json({ name:clean(d.name,60),color:d.color,icon:old ? parse(old.data).icon : 'calendar' }));
+      return id;
+    }
+    case 'backupSettings':
+      admin(u);
+      required(Number.isInteger(d.days) && d.days >= 1 && d.days <= 365,'Retenção inválida.');
+      required(!d.directory || resolve(d.directory) === d.directory,'Informe o caminho absoluto no servidor.');
+      setSys('backupDirectory',clean(d.directory,500)); setSys('backupDays',String(d.days)); return true;
+    default: fail(400,'Operação desconhecida.');
+  }
+}
+let backupInProgress;
+function makeBackup() {
+  if (backupInProgress) return backupInProgress;
+  const folder = sys('backupDirectory') || join(dir,'backups');
+  const name = 'agenda-' + now().replace(/[:.]/g,'-') + '-' + randomBytes(3).toString('hex') + '.sqlite';
+  const path = join(folder,name);
+  backupInProgress = (async () => {
+    mkdirSync(folder,{recursive:true});
+    await backup(db,path);
+    for (const file of readdirSync(folder)) {
+      const candidate = join(folder,file);
+      if (file !== name && /^agenda-[\dTZ-]+[a-f0-9]+\.sqlite$/i.test(file) && Date.now() - statSync(candidate).mtimeMs > Number(sys('backupDays') || 30)*86400000) rmSync(candidate);
+    }
+    setSys('lastBackup',now().slice(0,10));
+    return { path, name };
+  })().finally(() => { backupInProgress = null; });
+  return backupInProgress;
+}
+function remind() {
+  const current = Date.now();
+  const zone = config.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const formatter = new Intl.DateTimeFormat('sv-SE',{ timeZone:zone,dateStyle:'short', timeStyle:'medium',hourCycle:'h23' });
+  const civil = Date.parse(formatter.format(new Date(current)).replace(' ','T')+'Z');
+  let updated = false;
+  for (const a of query("SELECT * FROM appointments WHERE start<>''").map(decode).filter(x => !terminal(x))) {
+    const minutes = (Date.parse(a.start+'Z')-civil)/60000;
+    let kind;
+    if (a.reminder && minutes >= 0 && minutes <= a.reminder) kind = 'Próximo compromisso';
+    if (a.category !== 'personal' && civil > Date.parse(a.end+'Z') && civil - Date.parse(a.end+'Z') < 14400000) kind = 'Atividade atrasada';
+    if (kind) for (const id of [a.owner,...members(a.id)]) {
+      const inserted = run('INSERT OR IGNORE INTO notifications(user_id,at,message,dedupe) VALUES (?,?,?,?)',id,now(),kind+' · '+a.title,kind+':'+a.id+':'+a.start);
+      updated ||= Boolean(inserted.changes);
+    }
+  }
+  if (updated) roomChanged();
+}
+const loop = setInterval(() => {
+  for (const [res,req] of clients) { if (!auth(req)) res.end(); else res.write(': ping\n\n'); }
+  run('DELETE FROM sessions WHERE expires<=?',Date.now());
+  for (const [key,value] of rates) if (value.until < Date.now()) rates.delete(key);
+  try { remind(); } catch (error) { console.error('Lembretes:',error.message); }
+  if (config.autoBackup !== false && sys('lastBackup') !== now().slice(0,10)) makeBackup().catch(error => console.error('Backup:',error.message));
+},30000);
+loop.unref();
+const mime = { html:'text/html; charset=utf-8', css:'text/css; charset=utf-8', js:'text/javascript; charset=utf-8', svg:'image/svg+xml', webmanifest:'application/manifest+json' };
+const assets = new Set(['index.html','style.css','app.js','calendar-core.js','icons.js','logo.svg','sw.js','manifest.webmanifest','app-icon.svg']);
+const loopback = (ip) => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
+function out(res,body,status=200) { res.writeHead(status,{ 'Content-Type':'application/json; charset=utf-8' }); res.end(json(body)); }
+async function body(req) {
+  required(req.headers['content-type']?.split(';')[0] === 'application/json','Envie um corpo JSON.');
+  let length = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    length += chunk.length;
+    if (length > 43 * 1024 ** 2) fail(413,'Arquivos muito grandes.');
+    chunks.push(chunk);
+  }
+  try { const data = parse(Buffer.concat(chunks).toString()); required(data && !Array.isArray(data) && typeof data === 'object','Corpo inválido.'); return data; }
+  catch { fail(400,'JSON inválido.'); }
+}
+function cookie(res,token,age) {
+  res.setHeader('Set-Cookie','agenda='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(tls ? '; Secure' : ''));
+}
+const fake = secret(randomBytes(32).toString('hex'));
+const serve = async(req,res) => {
+  const url = new URL(req.url,'http://local');
+  const path = url.pathname;
+  const ip = req.socket.remoteAddress;
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('X-Frame-Options','DENY');
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+  res.setHeader('Cache-Control','no-store');
+  if (!['GET','POST'].includes(req.method)) fail(405,'Método não permitido.');
+  if (req.method === 'POST' && (req.headers['sec-fetch-site'] === 'cross-site' || (req.headers.origin && req.headers.origin !== (tls?'https://':'http://')+req.headers.host))) fail(403,'Origem inválida.');
+  if (path === '/api/health' && req.method === 'GET') return out(res,{ product:'Agenda Alldev',setup:!one('SELECT 1 FROM users LIMIT 1'), secure:Boolean(tls) });
+  if (path === '/api/setup' && req.method === 'POST') {
+    if (!loopback(ip)) fail(403,'Crie o administrador no computador servidor.');
+    const d = await body(req);
+    transaction(() => {
+      if (one('SELECT 1 FROM users LIMIT 1')) fail(409,'O servidor já foi configurado.');
+      saveUser({ ...d,role:'admin',active:true });
+    });
+    return out(res,{ ok:true });
+  }
+  if (path === '/api/login' && req.method === 'POST') {
+    const key = ip;
+    const counter = rates.get(key) || { count:0,until:0 };
+    if (counter.until < Date.now()) { counter.count=0; counter.until=Date.now()+60000; }
+    if (++counter.count > 12) fail(429,'Muitas tentativas. Aguarde um minuto.');
+    rates.set(key,counter);
+    const d = await body(req);
+    const row = one('SELECT * FROM users WHERE username=?',clean(d.username,40).toLowerCase());
+    const stored = row?.password || fake;
+    const calculated = secret(clean(d.password,256),Buffer.from(stored.split(':')[0],'hex'));
+    if (!timingSafeEqual(Buffer.from(stored),Buffer.from(calculated)) || !row || !parse(row.data).active) fail(401,'Usuário ou senha inválidos.');
+    rates.delete(key);
+    const token = randomBytes(32).toString('hex');
+    run('INSERT INTO sessions VALUES (?,?,?)',hid(token),row.id,Date.now()+7*86400000);
+    cookie(res,token,604800);
+    return out(res,{ ok:true });
+  }
+  if (path.startsWith('/api/')) {
+    const u = auth(req);
+    if (!u) fail(401,'Entre para continuar.');
+    if (path === '/api/logout' && req.method === 'POST') {
+      const token = /(?:^|; )agenda=([a-f0-9]{64})/.exec(req.headers.cookie)?.[1];
+      run('DELETE FROM sessions WHERE id=?',hid(token));
+      cookie(res,'',0); return out(res,{ ok:true });
+    }
+    if (path === '/api/state' && req.method === 'GET') return out(res,state(u));
+    if (path === '/api/events' && req.method === 'GET') {
+      res.writeHead(200,{ 'Content-Type':'text/event-stream','Connection':'keep-alive','X-Accel-Buffering':'no' });
+      res.write('event: ready\ndata: {}\n\n');
+      clients.set(res,req);
+      res.on('close',() => clients.delete(res));
+      return;
+    }
+    if (path === '/api/operation' && req.method === 'POST') {
+      const op = await body(req);
+      required(typeof op.id === 'string' && /^[a-f0-9-]{36}$/i.test(op.id),'Operação sem identificador válido.');
+      const result = transaction(() => {
+        const done = one('SELECT result FROM operations WHERE actor=? AND id=?',u.id,op.id);
+        if (done) return parse(done.result);
+        const result = act(u,op);
+        run('INSERT INTO operations VALUES (?,?,?)',u.id,op.id,json(result));
+        return result;
+      });
+      roomChanged();
+      return out(res,{ result });
+    }
+    if (path === '/api/backup' && req.method === 'POST') { admin(u); await body(req); return out(res,await makeBackup()); }
+    if (path === '/api/system' && req.method === 'GET') {
+      admin(u);
+      return out(res,{ directory:sys('backupDirectory') || '',days:Number(sys('backupDays') || 30),last:sys('lastBackup'),host,port,tls:Boolean(tls),timezone:config.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone });
+    }
+    const detail = /^\/api\/appointment\/([a-f0-9-]+)$/.exec(path);
+    if (detail && req.method === 'GET') {
+      const a = get(detail[1]);
+      if (!a || !involved(a,u.id)) fail(404,'Compromisso indisponível.');
+      return out(res,{ logs:query('SELECT * FROM activity_logs WHERE appointment=? ORDER BY id DESC',a.id), files:query('SELECT id,name,length(content) AS size FROM attachments WHERE appointment=?',a.id) });
+    }
+    const attachment = /^\/api\/attachment\/([a-f0-9-]+)$/.exec(path);
+    if (attachment && req.method === 'GET') {
+      const file = one('SELECT * FROM attachments WHERE id=?',attachment[1]);
+      if (!file) fail(404,'Anexo indisponível.');
+      const shared = query("SELECT * FROM activity_requests WHERE appointment=? AND recipient=? AND status IN ('Pendente','Horário sugerido')",file.appointment,u.id)
+        .map(requestRecord).some(r=>r.files?.some(f=>f.id===file.id));
+      if (!shared && !involved(get(file.appointment),u.id)) fail(404,'Anexo indisponível.');
+      res.writeHead(200,{ 'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16)) }); return res.end(file.content);
+    }
+    fail(404,'Endpoint desconhecido.');
+  }
+  const name = path === '/' ? 'index.html' : path.slice(1);
+  if (req.method !== 'GET' || !assets.has(name)) fail(404,'Página indisponível.');
+  res.writeHead(200,{ 'Content-Type':mime[name.split('.').at(-1)] });
+  res.end(readFileSync(join(root,'public',name)));
+};
+const host = process.env.ALLDEV_HOST || config.host || '127.0.0.1';
+const port = Number(process.env.ALLDEV_PORT ?? config.port ?? 41777);
+if (!tls && !loopback(host) && host !== 'localhost') throw new Error('Para acesso pela rede, configure um certificado no servidor.json.');
+const handle = (req,res) => {
+  serve(req,res).catch(error => {
+    if (!error.status) console.error(error);
+    if (res.headersSent) return res.end();
+    out(res,{ error:error.status ? error.message : 'Falha interna no servidor.', ...error.data },error.status || 500);
+  });
+};
+const server = tls ? https(tls,handle) : http(handle);
+server.listen(port,host,()=>console.log('Agenda Alldev · '+(tls?'https':'http')+'://'+host+':'+server.address().port));
