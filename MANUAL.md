@@ -19,7 +19,7 @@ Entre com sua conta de colaborador. Se ainda precisar de acesso, clique em **Cri
 
 Em **Clientes**, clique em **Novo cliente** para cadastrar a empresa e os dados de contato. Você também pode digitar uma empresa nova no campo **Cliente ou empresa** da Agenda. Ao salvar a atividade, a Agenda cadastra essa empresa e vincula o código do AnyDesk, se preenchido. Depois, use **Editar** em **Clientes** para completar os dados de contato.
 
-Para vincular vários acessos no cadastro, informe um ID ou alias do AnyDesk por linha em **Adicionar códigos do AnyDesk**. Todos os usuários com conta ativa podem abrir **Clientes**, consultar os contatos e copiar os códigos vinculados à empresa.
+Para identificar um acesso, preencha o nome ao lado do código em **Clientes → Editar** ou use **Nome do acesso AnyDesk** ao agendar. Use nomes como **Servidor** ou **Caixa 1**. Para cadastrar vários acessos de uma vez, informe um ID ou alias por linha em **Adicionar outros códigos do AnyDesk**. Todos os usuários com conta ativa podem consultar os acessos e clicar para copiar o código.
 
 ## Agenda da equipe
 

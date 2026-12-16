@@ -338,6 +338,8 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .list-with-access>.list-row {border-bottom:0}
 .list-with-access>.anydesk-copy {align-self:center;max-width:150px}
 .anydesk-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px}
+.customer-access {min-width:0;display:grid;gap:12px;border:1px solid var(--line);border-radius:8px;margin:0;padding:12px}
+.customer-access legend {padding-inline:4px;font-weight:650}
 .customer-search {width:min(100%,340px)}
 .customer-row {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line)}
 .customer-row:last-child {border-bottom:0}

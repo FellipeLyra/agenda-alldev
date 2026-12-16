@@ -169,7 +169,7 @@ try{
   await noEndCard.locator('.event-open').click();
   await page.getByRole('dialog').getByText('123 456 789',{exact:true}).waitFor();
   await click('dialog [data-action="edit"]');
-  assert.equal(await page.getByLabel('Acesso AnyDesk (opcional)').inputValue(),'123 456 789');
+  assert.equal(await page.getByLabel('Acesso AnyDesk (opcional)',{exact:true}).inputValue(),'123 456 789');
   assert.equal(await page.getByLabel('Data de término (opcional)').inputValue(),'');
   assert.equal(await page.getByLabel('Hora de término (opcional)').inputValue(),'');
   await click('dialog [data-action="close"]');
@@ -181,9 +181,9 @@ try{
   const savedCodes=page.getByLabel('Códigos desta empresa');
   await savedCodes.getByRole('option',{name:'filial@ad'}).waitFor({state:'attached'});
   await savedCodes.selectOption('123 456 789');
-  assert.equal(await page.getByLabel('Acesso AnyDesk (opcional)').inputValue(),'123 456 789');
+  assert.equal(await page.getByLabel('Acesso AnyDesk (opcional)',{exact:true}).inputValue(),'123 456 789');
   await page.getByLabel('Cliente ou empresa').fill('Outra empresa');
-  assert.equal(await page.getByLabel('Acesso AnyDesk (opcional)').inputValue(),'');
+  assert.equal(await page.getByLabel('Acesso AnyDesk (opcional)',{exact:true}).inputValue(),'');
   await click('dialog [data-action="close"]');
   console.log('✓ Um clique copia o AnyDesk e a empresa oferece os códigos já vinculados');
 
@@ -202,14 +202,20 @@ try{
   await page.getByRole('searchbox',{name:'Buscar cliente'}).fill('Ana');
   await customer.getByRole('button',{name:'Editar Mercado Aurora'}).click();
   await fill({name:'Mercado Aurora Centro'});
+  await page.getByLabel('Nome de caixa@ad',{exact:true}).fill('Caixa 1');
   await submit();
   await page.getByRole('heading',{name:'Mercado Aurora Centro'}).waitFor();
+  const namedAccess=page.getByRole('button',{name:'Copiar código AnyDesk caixa@ad',exact:true});
+  assert.match(await namedAccess.innerText(),/Caixa 1/);
+  await namedAccess.click();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'caixa@ad');
   await click('[data-action="nav"][data-id="agenda"]');
   await click('[data-action="new"]');
   assert.equal(await page.locator('#known-companies option[value="Mercado Aurora Centro"]').count(),1);
   await page.getByLabel('Cliente ou empresa').fill('Mercado Aurora Centro');
   await page.getByLabel('Códigos desta empresa').selectOption('caixa@ad');
-  assert.equal(await page.getByLabel('Acesso AnyDesk (opcional)').inputValue(),'caixa@ad');
+  assert.equal(await page.getByLabel('Acesso AnyDesk (opcional)',{exact:true}).inputValue(),'caixa@ad');
+  assert.equal(await page.getByLabel('Nome do acesso AnyDesk (opcional)').inputValue(),'Caixa 1');
   await click('dialog [data-action="close"]');
   console.log('✓ Cadastro, busca e edição de clientes, com códigos disponíveis na Agenda');
 

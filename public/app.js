@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { companyKey, minutesAvailable } from './calendar-core.js';
+import { anyDeskKey, companyKey, minutesAvailable } from './calendar-core.js';
 
 const root = document.querySelector('#root');
 const modal = document.querySelector('#dialog');
@@ -65,7 +65,15 @@ const finishLabel = a => a.end.length===10 ? a.end.split('-').reverse().join('/'
 const appointmentDateLabel = a => a.start ? dateLabel(a.start) : a.dateOnly ? dayMonth.format(new Date(a.dateOnly+'T12:00'))+' · Sem horário' : dateLabel('');
 const appointmentDate = a => a.start?.slice(0,10) || a.dateOnly || '';
 const compactTime = a => a.start ? a.start.slice(11,16)+(a.end?' – '+finishLabel(a):'') : 'Sem horário';
-const anyDeskLabel = a => !a.restricted&&a.anydesk?'AnyDesk '+a.anydesk:'';
+function companyCodes(client) {
+  const key=companyKey(client);
+  const registered=(state.customers||[]).find(customer=>customer.keys.includes(key));
+  const registeredKey=registered?companyKey(registered.name):key;
+  return (state.companyAccess||[]).filter(entry=>entry.companyKey===registeredKey);
+}
+const accessLabel = (code,name) => name?name+' · '+code:code;
+const anyDeskName = a => companyCodes(a.client).find(entry=>anyDeskKey(entry.code)===anyDeskKey(a.anydesk))?.name??a.anydeskName;
+const anyDeskLabel = a => !a.restricted&&a.anydesk?'AnyDesk '+accessLabel(a.anydesk,anyDeskName(a)):'';
 const anyDeskCopy = (a,label=anyDeskLabel(a)) => anyDeskLabel(a)?
   '<button type="button" class="anydesk-copy" data-action="copy-anydesk"'+idAttr(a.id)+' aria-label="'+esc('Copiar código AnyDesk '+a.anydesk)+
   '" title="'+esc('Copiar '+a.anydesk)+'">'+icon('copy',13)+'<span>'+esc(label)+'</span></button>':'';
@@ -697,8 +705,8 @@ function customerRows() {
     const contact=[customer.contact,customer.phone,customer.email].filter(Boolean).join(' · ');
     return '<article class="customer-row"><div><h3>'+esc(customer.name)+'</h3>'+
       (contact?'<p>'+esc(contact)+'</p>':'')+
-      (codes.length?'<div class="customer-codes">'+codes.map(({code})=>'<button type="button" class="anydesk-copy" data-action="copy-company-code"'+
-        idAttr(customer.id)+' data-code="'+esc(code)+'" aria-label="'+esc('Copiar código AnyDesk '+code)+'">'+icon('copy',13)+'<span>'+esc('AnyDesk '+code)+'</span></button>').join('')+'</div>':'')+
+      (codes.length?'<div class="customer-codes">'+codes.map(({code,name})=>'<button type="button" class="anydesk-copy" data-action="copy-company-code"'+
+        idAttr(customer.id)+' data-code="'+esc(code)+'" aria-label="'+esc('Copiar código AnyDesk '+code)+'">'+icon('copy',13)+'<span>'+esc('AnyDesk '+accessLabel(code,name))+'</span></button>').join('')+'</div>':'')+
       '</div>'+button('edit-customer','Editar','edit','secondary',idAttr(customer.id)+' aria-label="'+esc('Editar '+customer.name)+'"')+'</article>';
   }).join('')+'</div>';
 }
@@ -804,6 +812,7 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,deleg
     (delegation?'<input type="hidden" name="category" value="task">':selectField('category','Tipo',state.categories.map(c=>[c.id,c.name]),type,'data-change="appointment-category"'))+
     textField('client','Cliente ou empresa',value.client,'maxlength="180" list="known-companies"')+
     '<div class="full anydesk-fields">'+textField('anydesk','Acesso AnyDesk (opcional)',value.anydesk,'maxlength="80" placeholder="ID ou alias do AnyDesk" autocomplete="off"')+
+    textField('anydeskName','Nome do acesso AnyDesk (opcional)',saved?value.anydeskName:anyDeskName(value),'maxlength="80" placeholder="Ex. Servidor ou Caixa 1"')+
     '<label data-saved-anydesk hidden>Códigos desta empresa<select data-change="saved-anydesk"></select></label>'+
     '<datalist id="known-companies">'+options([...companies.values()],'')+'</datalist></div>'+
     scheduleFields(value.start,value.end)+
@@ -828,6 +837,7 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,deleg
   draftKey=key || undefined;
   const form=modal.querySelector('form');
   if (value.anydesk && value.client) form.dataset.anydeskCompany=companyKey(value.client);
+  if (!saved&&anyDeskName(value)) form.dataset.inheritedAnyDeskName='true';
   updateCompanyAccess(form);
   setUnscheduled(form,form.elements.unscheduled.checked);
   updateAppointmentDestination(form);
@@ -836,22 +846,29 @@ function updateCompanyAccess(form) {
   const key=companyKey(form.elements.client.value), field=form.elements.anydesk;
   if (form.dataset.anydeskCompany && form.dataset.anydeskCompany!==key) {
     field.value='';
+    form.elements.anydeskName.value='';
+    delete form.dataset.inheritedAnyDeskName;
     delete form.dataset.anydeskCompany;
   }
-  const registered=(state.customers||[]).find(customer=>customer.keys.includes(key));
-  const codes=(state.companyAccess||[]).filter(entry=>entry.companyKey===(registered?companyKey(registered.name):key)).map(entry=>entry.code);
+  const entries=companyCodes(form.elements.client.value);
   const label=form.querySelector('[data-saved-anydesk]');
-  label.hidden=codes.length===0;
-  label.querySelector('select').innerHTML=options([['','Escolher código'],...codes],field.value);
+  label.hidden=entries.length===0;
+  label.querySelector('select').innerHTML=options([['','Escolher código'],...entries.map(({code,name})=>[code,accessLabel(code,name)])],field.value);
 }
 function customerForm(customer={}) {
+  const codes=customer.id?companyCodes(customer.name):[];
   openModal(customer.id?'Editar cliente':'Novo cliente',
     '<form data-form="customer" data-id="'+esc(customer.id)+'" data-version="'+esc(customer.version)+'" class="form-grid">'+
     '<div class="full">'+textField('name','Nome do cliente ou empresa',customer.name,'maxlength="180" required autofocus')+'</div>'+
     textField('contact','Pessoa de contato',customer.contact,'maxlength="120"')+
     textField('phone','Telefone',customer.phone,'type="tel" maxlength="60"')+
     '<div class="full">'+textField('email','E-mail',customer.email,'type="email" maxlength="180"')+'</div>'+
-    '<label class="full">Adicionar códigos do AnyDesk<textarea name="codes" maxlength="8000" rows="3" placeholder="Um ID ou alias por linha"></textarea></label>'+
+    '<fieldset class="full customer-access"><legend>Acessos AnyDesk</legend>'+
+    codes.map(({code,name})=>'<div class="anydesk-fields">'+textField('accessCode','Código AnyDesk',code,'readonly')+
+      textField('accessName','Nome de '+code,name,'maxlength="80" placeholder="Ex. Servidor"')+'</div>').join('')+
+    '<div class="anydesk-fields">'+textField('newAccessCode','Novo código AnyDesk','','maxlength="80"')+
+      textField('newAccessName','Nome do novo acesso','','maxlength="80" placeholder="Ex. Caixa 1"')+'</div>'+
+    '<label>Adicionar outros códigos do AnyDesk<textarea name="codes" maxlength="8000" rows="2" placeholder="Um ID ou alias por linha"></textarea></label></fieldset>'+
     endForm('Salvar cliente')+'</form>');
 }
 function updateAppointmentDestination(form,categoryChanged=false) {
@@ -892,7 +909,7 @@ async function detail(id) {
   const properties=[['Tipo',c.name],[carriedToday?'Horário original':'Horário',appointmentDateLabel(a)+(a.end?' até '+finishLabel(a):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Acesso AnyDesk',a.restricted?'':a.anydesk],['Prioridade',isUrgent(a)?'Urgente':a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
   openModal(a.title,
     '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+
-      (label==='Status'&&completed(a)?completionBadge(a):label==='Prioridade'&&v==='Urgente'?urgentBadge:label==='Acesso AnyDesk'?anyDeskCopy(a,v):esc(v))+'</dd></div>').join('')+'</dl>'+
+      (label==='Status'&&completed(a)?completionBadge(a):label==='Prioridade'&&v==='Urgente'?urgentBadge:label==='Acesso AnyDesk'?anyDeskCopy(a,accessLabel(v,anyDeskName(a))):esc(v))+'</dd></div>').join('')+'</dl>'+
     (a.description?'<h3>Descrição</h3><p class="preserve">'+esc(a.description)+'</p>':'')+
     '<section class="detail-observations"'+(a.notes?'':' hidden')+'><h3>Observações internas</h3>'+
     (a.notes?'<p class="preserve">'+esc(a.notes)+'</p>':'')+'<div class="observation-images"></div></section>'+
@@ -1426,7 +1443,9 @@ async function submit(form) {
     }
     if (draftKey) local.remove(draftKey);
   } else if (type==='customer') {
-    await operation('customer',{...data,id:form.dataset.id,version:form.dataset.version});
+    const names=input.getAll('accessName');
+    const accessNames=input.getAll('accessCode').map((code,index)=>({code,name:names[index]}));
+    await operation('customer',{...data,accessNames,id:form.dataset.id,version:form.dataset.version});
     customerSearch='';
     announce('Cliente salvo.');
   } else if (type==='share') {
@@ -1504,13 +1523,28 @@ document.addEventListener('input',event=>{
     root.querySelector('#customer-results').innerHTML=customerRows();
   }
   if(el.form?.dataset.form==='appointment'&&el.name==='client') updateCompanyAccess(el.form);
-  if(el.form?.dataset.form==='appointment'&&el.name==='anydesk') delete el.form.dataset.anydeskCompany;
+  if(el.form?.dataset.form==='appointment'&&el.name==='anydesk') {
+    delete el.form.dataset.anydeskCompany;
+    const entry=companyCodes(el.form.elements.client.value).find(item=>anyDeskKey(item.code)===anyDeskKey(el.value));
+    if (entry) {
+      el.form.dataset.anydeskCompany=companyKey(el.form.elements.client.value);
+      el.form.elements.anydeskName.value=entry.name;
+      el.form.dataset.inheritedAnyDeskName='true';
+    } else if (el.form.dataset.inheritedAnyDeskName) {
+      el.form.elements.anydeskName.value='';
+      delete el.form.dataset.inheritedAnyDeskName;
+    }
+    updateCompanyAccess(el.form);
+  }
+  if(el.form?.dataset.form==='appointment'&&el.name==='anydeskName') delete el.form.dataset.inheritedAnyDeskName;
   saveAppointmentDraft(el.form);
 });
 document.addEventListener('change',event=>{
   const el=event.target;
   if(el.dataset.change==='saved-anydesk'&&el.value){
     el.form.elements.anydesk.value=el.value;
+    el.form.elements.anydeskName.value=companyCodes(el.form.elements.client.value).find(entry=>entry.code===el.value)?.name||'';
+    el.form.dataset.inheritedAnyDeskName='true';
     el.form.dataset.anydeskCompany=companyKey(el.form.elements.client.value);
     saveAppointmentDraft(el.form);
   }

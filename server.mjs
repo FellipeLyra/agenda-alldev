@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unw
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { companyKey, isCivilMinute, shiftCivilDay } from './public/calendar-core.js';
+import { anyDeskKey, companyKey, isCivilMinute, shiftCivilDay } from './public/calendar-core.js';
 import { connectionIdentity, createConnectionKey, startNetworkDiscovery } from './network-discovery.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -191,10 +191,11 @@ function details(input, previous = {}) {
   const status = input.status ?? previous.status ?? 'Agendado';
   const priority = input.priority ?? previous.priority ?? 'Normal';
   const dateOnly = input.dateOnly ?? previous.dateOnly ?? '';
+  const anydesk=clean(input.anydesk ?? previous.anydesk,80);
   required(appointmentStatuses().includes(status) && priorities.includes(priority), 'Status ou prioridade inválidos.');
   required(typeof dateOnly==='string' && (!dateOnly || isCivilMinute(dateOnly+'T00:00')),'Informe uma data válida.');
   return { title, category, status, priority, client:clean(input.client ?? previous.client, 180),
-    anydesk:clean(input.anydesk ?? previous.anydesk,80),
+    anydesk,anydeskName:anydesk?clean(input.anydeskName ?? (anyDeskKey(anydesk)===anyDeskKey(previous.anydesk)?previous.anydeskName:''),80):'',
     description:clean(input.description ?? previous.description), notes:clean(input.notes ?? previous.notes),
     dateOnly,
     reminder:Math.max(0, Math.min(10080, Number(input.reminder ?? previous.reminder) || 0)),
@@ -204,17 +205,18 @@ function persist(id, owner, time, data, version) {
   run('INSERT INTO appointments VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,start=excluded.start,finish=excluded.finish,version=excluded.version,data=excluded.data',
     id, owner, time.start, time.end, version, json(time.start&&data.dateOnly?{ ...data,dateOnly:'' }:data));
 }
-function saveCompanyCode(customerId,anydesk) {
+function saveCompanyCode(customerId,anydesk,name) {
   if (!anydesk) return;
-  const accessKey=/^[\d\s]+$/.test(anydesk)?anydesk.replace(/\s+/g,''):anydesk.toLocaleLowerCase('pt-BR');
-  run('INSERT OR IGNORE INTO company_codes(customer_id,access_key,code) VALUES (?,?,?)',customerId,accessKey,anydesk);
+  run(`INSERT INTO company_codes(customer_id,access_key,code,name) VALUES (?,?,?,coalesce(?,''))
+    ON CONFLICT(customer_id,access_key) DO UPDATE SET name=coalesce(?,company_codes.name)`,
+    customerId,anyDeskKey(anydesk),anydesk,name??null,name??null);
 }
-function registerActivityCustomer({client,anydesk}) {
+function registerActivityCustomer({client,anydesk,anydeskName}) {
   const name=clean(client,180), key=companyKey(name);
   if (!key) return;
   const customerId=one('SELECT customer_id FROM customer_names WHERE company_key=?',key)?.customer_id||
     saveCustomer({name});
-  saveCompanyCode(customerId,clean(anydesk,80));
+  saveCompanyCode(customerId,clean(anydesk,80),clean(anydeskName,80)||undefined);
 }
 if (one('PRAGMA user_version').user_version===3) transaction(()=>{
   db.exec(`CREATE TABLE company_access (
@@ -236,13 +238,19 @@ if (one('PRAGMA user_version').user_version===3) transaction(()=>{
 if (one('PRAGMA user_version').user_version===4) transaction(()=>{
   db.exec(`CREATE TABLE company_codes (
     customer_id TEXT NOT NULL REFERENCES customers(id),
-    access_key TEXT NOT NULL, code TEXT NOT NULL,
+    access_key TEXT NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
     PRIMARY KEY(customer_id,access_key)
   )`);
   for (const row of query('SELECT company AS client,code AS anydesk FROM company_access ORDER BY rowid')) registerActivityCustomer(row);
   for (const row of query("SELECT data FROM appointments WHERE json_extract(data,'$.anydesk')<>''")) registerActivityCustomer(parse(row.data));
   for (const row of query("SELECT data FROM activity_requests WHERE json_extract(data,'$.draft.anydesk')<>''")) registerActivityCustomer(parse(row.data).draft);
   db.exec('DROP TABLE company_access; PRAGMA user_version=5');
+});
+if (one('PRAGMA user_version').user_version===5) transaction(()=>{
+  if (!query('PRAGMA table_info(company_codes)').some(column=>column.name==='name')) {
+    db.exec("ALTER TABLE company_codes ADD COLUMN name TEXT NOT NULL DEFAULT ''");
+  }
+  db.exec('PRAGMA user_version=6');
 });
 function saveCustomer(d) {
   const name=clean(d.name,180), key=companyKey(name);
@@ -260,6 +268,13 @@ function saveCustomer(d) {
   for (const code of clean(d.codes,8000).split(/\r?\n/)) {
     saveCompanyCode(id,clean(code,80));
   }
+  if (Array.isArray(d.accessNames)) for (const entry of d.accessNames) {
+    const code=clean(entry?.code,80);
+    if (one('SELECT 1 FROM company_codes WHERE customer_id=? AND access_key=?',id,anyDeskKey(code))) {
+      saveCompanyCode(id,code,clean(entry.name,80));
+    }
+  }
+  saveCompanyCode(id,clean(d.newAccessCode,80),clean(d.newAccessName,80)||undefined);
   return id;
 }
 function attachments(id, files, pendingRequest=false) {
@@ -489,7 +504,7 @@ function change(u,d) {
     if (!pending) required(data.status !== 'Aguardando transferência' || a.status === data.status,'Use a ação Transferir atendimento.');
   }
   persist(a.id,u.id,time,data,a.version+1);
-  if (data.client!==a.client||data.anydesk!==a.anydesk) registerActivityCustomer(data);
+  if (data.client!==a.client||data.anydesk!==a.anydesk||data.anydeskName!==a.anydeskName) registerActivityCustomer(data);
   attachments(a.id,d.files);
   const changes = [];
   if (moved) changes.push('Horário alterado de ' + (a.start || 'sem horário') + ' para ' + (time.start || 'sem horário') + '.');
@@ -538,6 +553,7 @@ function state(u) {
         r.draft={...r.draft};
         delete r.draft.notes;
         delete r.draft.anydesk;
+        delete r.draft.anydeskName;
       }
       return r;
     });
@@ -548,7 +564,7 @@ function state(u) {
     customers:query('SELECT * FROM customers ORDER BY name COLLATE NOCASE').map(customer=>({
       ...customer,keys:query('SELECT company_key FROM customer_names WHERE customer_id=?',customer.id).map(row=>row.company_key),
     })),
-    companyAccess:query(`SELECT c.name AS company,a.code FROM company_codes a
+    companyAccess:query(`SELECT c.name AS company,a.code,a.name FROM company_codes a
       JOIN customers c ON c.id=a.customer_id ORDER BY company COLLATE NOCASE,code COLLATE NOCASE`)
       .map(row=>({...row,companyKey:companyKey(row.company)})),
     notifications:query('SELECT id,at,message,seen,dedupe FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 100',u.id)
