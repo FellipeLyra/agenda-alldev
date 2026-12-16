@@ -14,6 +14,34 @@ Agenda interna em português para atendimentos, reuniões, compromissos e contin
 | Código-fonte | [Baixar ZIP da versão 1.3.2](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.3.2.zip) |
 | Versão 1.3.2 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.3.2) |
 
+## Capturas de tela
+
+As imagens mostram a Agenda Alldev em uma instalação de demonstração com dados fictícios.
+
+### Agenda do dia
+
+Veja os compromissos na linha do tempo, com o próximo atendimento e as pendências no painel lateral.
+
+![Agenda do dia com compromissos por horário, resumo e pendências](docs/imagens/agenda-do-dia.png)
+
+### Kanban
+
+Organize os agendamentos em colunas por status. Os cartões usam as cores das categorias da Agenda.
+
+![Kanban com agendamentos em colunas por status e cartões coloridos por categoria](docs/imagens/kanban.png)
+
+### Agenda da equipe
+
+Compare sua agenda com a de um colaborador para encontrar um horário em comum.
+
+![Agenda da equipe com os horários de dois colaboradores lado a lado](docs/imagens/agenda-da-equipe.png)
+
+### Transferência de atendimento
+
+Confira o que já foi feito, o próximo passo e o horário sugerido antes de responder.
+
+![Transferência recebida com contexto do atendimento e opções de resposta](docs/imagens/transferencia.png)
+
 ## Instalar no Windows
 
 1. Abra **Agenda-Alldev-Instalador-x64.exe** em um computador Windows x64. O instalador usa Windows Forms e inclui o runtime Node.js para o servidor. O executável não tem assinatura digital.
