@@ -39,7 +39,7 @@ function client(origin) {
     async action(type,data,id=getId()){return (await ok('operation',{ type,data,id })).result;},
     operation(type,data,id=getId()){return call('operation',{type,data,id});},
     async events(signal){return fetch(origin+'/api/events',{headers:{cookie},signal});},
-    async attachment(id){return fetch(origin+'/api/attachment/'+id,{headers:{cookie}});}
+    async attachment(id,preview=false){return fetch(origin+'/api/attachment/'+id+(preview?'?preview=1':''),{headers:{cookie}});}
   };
 }
 const appointment=(state,id)=>state.appointments.find(a=>a.id===id);
@@ -99,6 +99,26 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     const a=appointment(await fellipe.ok('state'),id);
     assert.equal(a.dateOnly,'2030-01-08');
     assert.equal(a.start,'');
+  });
+
+  await t.test('prévia reconhece imagens pelo conteúdo e usa as permissões do anexo',async()=>{
+    const png='iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNUyt3HwMDAxAAGAA8qAVHEnumcAAAAAElFTkSuQmCC';
+    const id=await fellipe.action('create',{title:'Imagem nas observações',category:'task',files:[
+      {name:'imagem-colada-1.png',content:png},
+      {name:'sem-imagem.png',content:Buffer.from('<p>Arquivo de teste</p>').toString('base64')},
+    ]});
+    const {files}=await fellipe.ok('appointment/'+id);
+    const image=files.find(file=>file.name==='imagem-colada-1.png');
+    const disguised=files.find(file=>file.name==='sem-imagem.png');
+    assert.equal(image.preview,true);
+    assert.equal(disguised.preview,false);
+    const preview=await fellipe.attachment(image.id,true);
+    assert.equal(preview.headers.get('content-type'),'image/png');
+    assert.match(preview.headers.get('content-disposition'),/^inline/);
+    assert.deepEqual(Buffer.from(await preview.arrayBuffer()),Buffer.from(png,'base64'));
+    assert.match((await fellipe.attachment(image.id)).headers.get('content-disposition'),/^attachment/);
+    assert.equal((await fellipe.attachment(disguised.id,true)).status,415);
+    assert.equal((await joao.attachment(image.id,true)).status,404);
   });
 
   await t.test('delegação geral notifica a equipe e apenas uma pessoa assume a tarefa',async()=>{

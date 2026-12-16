@@ -10,6 +10,7 @@ navHint.setAttribute('aria-hidden','true');
 document.body.append(navHint);
 const storage = 'agenda-alldev:';
 const kanbanDragType = 'application/x-agenda-alldev-appointment';
+const imageExtensions = {'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif','image/bmp':'bmp'};
 const teamDelegation = 'Delegação geral';
 const everyCollaborator = 'all';
 const local = {
@@ -651,6 +652,7 @@ function openModal(title, body, className='') {
   if (activeMenu) { activeMenu.remove(); activeMenu=null; }
   modalMotion?.cancel();
   if (modal.open) modal.close();
+  releaseImagePreviews(modal);
   draftKey=undefined;
   modal.className=className;
   modal.innerHTML='<div class="dialog-head"><h2 id="dialog-title">'+esc(title)+'</h2>'+iconButton('close','close','Fechar')+'</div><div class="dialog-content">'+body+'</div>';
@@ -738,16 +740,28 @@ async function detail(id) {
   openModal(a.title,
     '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+
       (label==='Status'&&completed(a)?completionBadge(a):esc(v))+'</dd></div>').join('')+'</dl>'+
-    (a.description?'<h3>Descrição</h3><p class="preserve">'+esc(a.description)+'</p>':'')+(a.notes?'<h3>Observações internas</h3><p class="preserve">'+esc(a.notes)+'</p>':'')+
+    (a.description?'<h3>Descrição</h3><p class="preserve">'+esc(a.description)+'</p>':'')+
+    '<section class="detail-observations"'+(a.notes?'':' hidden')+'><h3>Observações internas</h3>'+
+    (a.notes?'<p class="preserve">'+esc(a.notes)+'</p>':'')+'<div class="observation-images"></div></section>'+
     (!readonly&&canChangeStatus(a)?'<label class="appointment-status-control">Alterar status '+statusControl(a,'Alterar status')+'</label>':'')+
     (!readonly?'<div class="button-row detail-actions">'+button('edit','Editar','edit','primary',idAttr(id))+button('duplicate','Duplicar','copy','secondary',idAttr(id))+
       (!ended(a)?button('transfer','Transferir atendimento','repeat','secondary',idAttr(id))+button('invite','Convidar','users','secondary',idAttr(id))+button('finish','Concluir','check','secondary',idAttr(id)):'')+'</div>':'')+
     (!a.restricted?'<div id="detail-history" data-record="'+esc(id)+'"><p class="subtle">Carregando histórico…</p></div>':''));
   if (a.restricted) return;
   const node=modal.querySelector('#detail-history');
+  const observations=modal.querySelector('.detail-observations');
   try {
     const data=a.pending&&!state.appointments.some(x=>x.id===a.id)?{ files:[],logs:[] }:await api('appointment/'+id);
     if (!node.isConnected) return;
+    const images=data.files.filter(file=>file.preview);
+    if (images.length) {
+      observations.querySelector('.observation-images').innerHTML=images.map(file=>{
+        const src='/api/attachment/'+esc(file.id)+'?preview=1';
+        return '<a href="'+src+'" target="_blank" rel="noopener" title="Abrir '+esc(file.name)+'"><img src="'+src+
+          '" alt="'+esc(file.name)+'" loading="lazy" decoding="async"></a>';
+      }).join('');
+      observations.hidden=false;
+    }
     node.innerHTML=(data.files.length?'<h3>Anexos</h3><div class="file-list">'+data.files.map(f=>'<a href="/api/attachment/'+esc(f.id)+'">'+icon('download',16)+esc(f.name)+' <small>'+Math.ceil(f.size/1024)+' KB</small></a>').join('')+'</div>':'')+
       '<h3>Histórico do compromisso</h3>'+historyLines(data.logs);
   } catch (error) {
@@ -1119,10 +1133,18 @@ async function readFiles(form) {
     reader.readAsDataURL(file);
   })));
 }
+function releaseImagePreviews(container) {
+  for (const img of container.querySelectorAll('[data-local-image]')) URL.revokeObjectURL(img.src);
+}
 function renderFileQueue(input) {
-  input.closest('.attachment-field').querySelector('.attachment-queue').innerHTML=[...input.files].map((file,index)=>
-    '<div class="file-pending"><span>'+esc(file.name)+'</span>'+
-    iconButton('remove-file','close','Remover '+file.name,idAttr(index))+'</div>').join('');
+  const queue=input.closest('.attachment-field').querySelector('.attachment-queue');
+  releaseImagePreviews(queue);
+  queue.innerHTML=[...input.files].map((file,index)=>{
+    const preview=Object.hasOwn(imageExtensions,file.type)&&file.size<=5*1024**2?
+      '<img data-local-image src="'+URL.createObjectURL(file)+'" alt="'+esc(file.name)+'" decoding="async">':'';
+    return '<div class="file-pending">'+preview+'<span>'+esc(file.name)+'</span>'+
+      iconButton('remove-file','close','Remover '+file.name,idAttr(index))+'</div>';
+  }).join('');
 }
 function setFiles(input,files) {
   const data=new DataTransfer();
@@ -1285,9 +1307,8 @@ document.addEventListener('paste',event=>{
     announce('Selecione até seis arquivos de 5 MB, com conteúdo.','error');
     return;
   }
-  const extensions={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif','image/bmp':'bmp'};
   const pasted=images.map((image,index)=>new File([image],
-    'imagem-colada-'+(existing.length+index+1)+'.'+(extensions[image.type]||'img'),{type:image.type}));
+    'imagem-colada-'+(existing.length+index+1)+'.'+(imageExtensions[image.type]||'img'),{type:image.type}));
   setFiles(input,[...existing,...pasted]);
 });
 document.addEventListener('keydown',event=>{
@@ -1306,7 +1327,9 @@ document.addEventListener('keydown',event=>{
   }
 });
 modal.addEventListener('click',event=>{if(event.target===modal){const r=modal.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)modal.close();}});
-modal.addEventListener('close',()=>{ if(!modal.open)draftKey=undefined; });
+modal.addEventListener('close',()=>{
+  if (!modal.open) {draftKey=undefined;releaseImagePreviews(modal);}
+});
 async function reschedule(a,start,end) {
   if(end&&end<=start){announce('A duração mínima é de 15 minutos.','error');return;}
   if(start===a.start&&end===a.end)return;

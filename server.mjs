@@ -218,6 +218,15 @@ function attachments(id, files, pendingRequest=false) {
   }
   return added;
 }
+function imagePreviewType(content) {
+  const header=Buffer.from(content.subarray(0,12));
+  if (header.subarray(0,8).toString('hex')==='89504e470d0a1a0a') return 'image/png';
+  if (header.subarray(0,3).toString('hex')==='ffd8ff') return 'image/jpeg';
+  if (['GIF87a','GIF89a'].includes(header.toString('ascii',0,6))) return 'image/gif';
+  if (header.toString('ascii',0,4)==='RIFF'&&header.toString('ascii',8,12)==='WEBP') return 'image/webp';
+  if (header.toString('hex',0,2)==='424d') return 'image/bmp';
+  return '';
+}
 function attachToRequest(request,files) {
   return attachments(request.appointment||request.id,files,!request.appointment);
 }
@@ -610,7 +619,7 @@ const serve = async(req,res) => {
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('X-Frame-Options','DENY');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
   res.setHeader('Cache-Control','no-store');
   if (!['GET','POST'].includes(req.method)) fail(405,'Método não permitido.');
   if (req.method === 'POST' && (req.headers['sec-fetch-site'] === 'cross-site' || (req.headers.origin && req.headers.origin !== (tls?'https://':'http://')+req.headers.host))) fail(403,'Origem inválida.');
@@ -694,7 +703,9 @@ const serve = async(req,res) => {
     if (detail && req.method === 'GET') {
       const a = get(detail[1]);
       if (!a || !involved(a,u.id)) fail(404,'Compromisso indisponível.');
-      return out(res,{ logs:query('SELECT * FROM activity_logs WHERE appointment=? ORDER BY id DESC',a.id), files:query('SELECT id,name,length(content) AS size FROM attachments WHERE appointment=?',a.id) });
+      const files=query('SELECT id,name,length(content) AS size,substr(content,1,12) AS header FROM attachments WHERE appointment=?',a.id)
+        .map(({header,...file})=>({...file,preview:Boolean(imagePreviewType(header))}));
+      return out(res,{ logs:query('SELECT * FROM activity_logs WHERE appointment=? ORDER BY id DESC',a.id), files });
     }
     const attachment = /^\/api\/attachment\/([a-f0-9-]+)$/.exec(path);
     if (attachment && req.method === 'GET') {
@@ -710,7 +721,12 @@ const serve = async(req,res) => {
           .map(requestRecord).some(r=>r.files?.some(f=>f.id===file.id));
         if (!shared && !involved(get(file.appointment),u.id)) fail(404,'Anexo indisponível.');
       }
-      res.writeHead(200,{ 'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16)) }); return res.end(file.content);
+      const preview=url.searchParams.get('preview')==='1';
+      const type=preview?imagePreviewType(file.content):'application/octet-stream';
+      if (!type) fail(415,'Este arquivo não tem prévia de imagem.');
+      const name=encodeURIComponent(file.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16));
+      res.writeHead(200,{ 'Content-Type':type,'Content-Disposition':(preview?'inline':'attachment')+"; filename*=UTF-8''"+name });
+      return res.end(file.content);
     }
     fail(404,'Endpoint desconhecido.');
   }

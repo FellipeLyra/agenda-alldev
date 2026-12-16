@@ -9,7 +9,7 @@ Entre com sua conta de colaborador. Se ainda precisar de acesso, clique em **Cri
 - Arraste um compromisso no modo Dia ou Semana para mover seu horário. Arraste sua borda inferior para mudar a duração. Pelo teclado, foque a borda e use as setas para ajustar 15 minutos. A alternativa pelo menu é **Reagendar**.
 - Em caso de sobreposição, a Agenda mostra quais compromissos estão no mesmo horário. Você pode ajustar o horário ou confirmar.
 - Em **Observações, anexos e outros detalhes**, escreva observações, selecione arquivos ou cole imagens no campo de texto com **Ctrl+V**. É possível criar até 24 ocorrências diárias, semanais ou quinzenais. Os horários são avaliados juntos antes de gravar as ocorrências.
-- Clique em um compromisso para ver dados, anexos e histórico. Use o menu de ações para editar, reagendar, transferir, convidar, concluir ou cancelar.
+- Clique em um compromisso para ver dados, anexos e histórico. As imagens aparecem diretamente nas **Observações internas** e podem ser abertas em tamanho maior com um clique. Use o menu de ações para editar, reagendar, transferir, convidar, concluir ou cancelar.
 - Use **Ctrl+K** para buscar seus compromissos por título, cliente ou descrição.
 
 ## Agenda da equipe
