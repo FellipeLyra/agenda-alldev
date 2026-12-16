@@ -223,6 +223,9 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .resize:hover,.resize:focus-visible {background:color-mix(in srgb,var(--event) 35%,transparent)}
 .event-card.short .event-icon {display:none}
 .event-card.short .event-text small,.event-card.short .event-badge {display:none}
+.event-card.short .event-text.with-company {grid-template-columns:minmax(0,1fr) minmax(0,42%);align-items:center;gap:6px}
+.event-card.short .with-company small {display:block;margin:0;font-size:.74rem}
+.event-card:is(.short,.compact) .with-company .event-time {display:none}
 .event-card .appointment-status-badge {max-width:48%;overflow:hidden;text-overflow:ellipsis}
 .event-card:is(.short,.compact) .appointment-status-badge {display:block;padding:1px 4px;font-size:.64rem}
 .event-card.compact {border-left-width:3px;left:calc(2px + var(--col)*100%/var(--count));width:calc(100%/var(--count) - 4px)}
@@ -268,9 +271,11 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .month-cell {min-height:92px;border:1px solid var(--line);margin:-1px 0 0 -1px;padding:4px;min-width:0}
 .month-day {background:none;border:0;border-radius:6px;min-width:26px;min-height:24px}
 .month-day.current {background:var(--blue);color:white}
-.month-event {display:block;width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:3px;border:0;border-radius:4px;border-left:3px solid var(--event);background:color-mix(in srgb,var(--event) 15%,var(--surface));text-align:left;padding:2px 3px;font-size:.68rem}
-.month-event.completed {display:flex;align-items:center;gap:3px;border-color:var(--success);background:color-mix(in srgb,var(--success) 10%,var(--surface))}
-.month-event.completed>span:last-child {min-width:0;overflow:hidden;text-overflow:ellipsis}
+.month-event {display:flex;align-items:center;gap:4px;width:100%;min-width:0;margin-top:3px;border:0;border-radius:4px;border-left:3px solid var(--event);background:color-mix(in srgb,var(--event) 15%,var(--surface));text-align:left;padding:2px 3px;font-size:.68rem}
+.month-event.completed {border-color:var(--success);background:color-mix(in srgb,var(--success) 10%,var(--surface))}
+.chip-text {min-width:0;flex:1}
+.chip-text>span,.chip-text>small {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.chip-text>small {color:var(--muted);font-size:.65rem}
 .month-event .completion-badge {padding:0 1px}
 .month-event .completion-badge svg {width:12px;height:12px}
 .month-cell>.inline {font-size:.68rem}

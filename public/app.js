@@ -89,8 +89,10 @@ function carriedItems(list,d) {
   });
 }
 const isUrgent = (a,d=new Date()) => {
-  const since=pendingDay(a);
-  return !ended(a)&&(a.priority==='Urgente'||Boolean(since&&since<civil(d)));
+  if (ended(a)) return false;
+  if (a.priority==='Urgente') return true;
+  const since=a.category!=='task'&&pendingDay(a);
+  return Boolean(since&&since<civil(d));
 };
 const statusOptions = current => state.statuses
   .filter(status=>status!=='Aguardando transferência'||status===current);
@@ -392,11 +394,14 @@ function eventCard(item,d,first,scale,compact,isReadOnly) {
   const showStatus=a.category==='task'||Boolean(a.status&&a.status!=='Agendado');
   const badge=done ? completionStatus(a) : showStatus ? a.status :
     a.pending ? 'Pendente' : a.transferFrom ? 'Transferência' : a.participants?.length ? a.participants.length+1+' participantes' : a.status;
+  const client=a.restricted?'':a.client;
+  const time=compactTime(a);
   const style='--event:'+esc(c.color)+';--top:'+((start-first)*scale)+'px;--height:'+height+'px;--col:'+col+';--count:'+count;
   return '<div class="event-card '+(compact?'compact ':'')+(height<46?'short ':'')+(done?'completed':ended(a)?'ended':'')+'" style="'+style+'"'+idAttr(a.id)+' data-when="'+civil(d)+'"'+(editable&&a.end.length!==10?' draggable="true"':'')+'>'+
-    '<button class="event-open" data-action="detail"'+idAttr(a.id)+' aria-label="'+esc(a.title+', '+compactTime(a)+(badge?', '+badge:''))+'">'+
-    '<span class="event-icon">'+icon(a.transferFrom?'repeat':c.icon,22)+'</span><span class="event-text"><strong>'+esc(a.title)+'</strong><small>'+esc(compactTime(a))+
-    (!compact?' · '+esc(a.restricted ? c.name : a.client || c.name):'')+'</small></span>'+
+    '<button class="event-open" data-action="detail"'+idAttr(a.id)+' aria-label="'+esc([a.title,client,time,badge].filter(Boolean).join(', '))+'">'+
+    '<span class="event-icon">'+icon(a.transferFrom?'repeat':c.icon,22)+'</span><span class="event-text'+(client?' with-company':'')+'"><strong>'+esc(a.title)+'</strong>'+
+    '<small><span class="event-time">'+esc(time)+(client?' · ':compact?'':' · '+esc(c.name))+'</span>'+
+    (client?'<span class="event-company" title="'+esc(client)+'">'+esc(client)+'</span>':'')+'</small></span>'+
     (done?completionBadge(a):badge&&(!compact||showStatus)?
       '<span class="event-badge'+(showStatus?' appointment-status-badge':'')+'" title="'+esc(badge)+'">'+esc(badge)+'</span>':'')+'</button>'+
     (editable?iconButton('event-menu','more','Ações do compromisso',idAttr(a.id))+
@@ -455,9 +460,12 @@ const dayNames=['D','S','T','Q','Q','S','S'];
 function calendarChip(a,label,urgent=false) {
   const done=completed(a);
   const status=urgent?'Urgente':done?completionStatus(a):a.status;
+  const client=a.restricted?'':a.client;
+  const caption=[label,client,status].filter(Boolean).join(', ');
   return '<button class="month-event'+(done?' completed':'')+'" data-action="detail"'+idAttr(a.id)+' style="--event:'+category(a.category).color+'"'+
-    (status?' aria-label="'+esc(label+', '+status)+'" title="'+esc(status)+'"':'')+'>'+
-    (done?completionBadge(a):urgent?urgentBadge:'')+'<span>'+esc(label)+'</span></button>';
+    ' aria-label="'+esc(caption)+'" title="'+esc(caption)+'">'+
+    (done?completionBadge(a):urgent?urgentBadge:'')+'<span class="chip-text"><span>'+esc(label)+'</span>'+
+    (client?'<small>'+esc(client)+'</small>':'')+'</span></button>';
 }
 function monthGrid(list) {
   return '<div class="month-grid">'+['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(n=>'<div class="month-label">'+n+'</div>').join('')+calendarMatrix(date).map(d=>{
@@ -824,7 +832,7 @@ async function detail(id) {
   if (!a) throw new Error('Compromisso indisponível.');
   const c=category(a.category);
   const readonly=!a.writable || (page==='team' && team!==own() && !teamDayView());
-  const carriedToday=carriedItems([a],new Date()).length>0 && lastScheduledDay(a) && isUrgent(a);
+  const carriedToday=carriedItems([a],new Date()).length>0 && lastScheduledDay(a);
   const properties=[['Tipo',c.name],[carriedToday?'Horário original':'Horário',appointmentDateLabel(a)+(a.end?' até '+finishLabel(a):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Prioridade',isUrgent(a)?'Urgente':a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
   openModal(a.title,
     '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+

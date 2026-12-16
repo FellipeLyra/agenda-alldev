@@ -146,7 +146,7 @@ try{
     ['Compromisso com data de término','2030-01-09T12:00','2030-01-10','2030-01-10'],
   ]) {
     await click('[data-action="new"]');
-    await fill({title,start,endDate});
+    await fill({title,start,endDate,client:title==='Compromisso sem término'?'Empresa Horizonte':''});
     await submit();
     await until(()=>evaluate('!document.querySelector("dialog").open'),'Compromisso com término opcional não foi salvo.');
     const data=(await call('state',undefined,auth.cookie)).body;
@@ -154,6 +154,12 @@ try{
   }
   const noEndCard=page.locator('.event-card').filter({hasText:'Compromisso sem término'});
   assert.ok((await noEndCard.boundingBox()).height>=32);
+  await noEndCard.getByText('Empresa Horizonte',{exact:true}).waitFor();
+  await click('[data-action="view"][data-id="Semana"]');
+  await noEndCard.getByText('Empresa Horizonte',{exact:true}).waitFor();
+  await click('[data-action="view"][data-id="Mês"]');
+  await page.locator('.month-event').filter({hasText:'Compromisso sem término'}).getByText('Empresa Horizonte',{exact:true}).waitFor();
+  await click('[data-action="view"][data-id="Dia"]');
   await noEndCard.locator('.event-open').click();
   await click('dialog [data-action="edit"]');
   assert.equal(await page.getByLabel('Data de término (opcional)').inputValue(),'');
@@ -186,20 +192,25 @@ try{
 
     await make('settings',{days:[1,2,3,4,5,6],saturdayEnd:'16:00',lunchStart:'12:00',lunchEnd:'13:00'});
     await call('operation',{id:randomUUID(),type:'settings',data:{days:[1,2,3,4,5,6],saturdayEnd:'14:00',lunchStart:'11:00',lunchEnd:'12:00'}},peer.cookie);
-    await make('create',{title:'Tarefa de sexta',category:'task',dateOnly:'2030-01-11'});
+    await make('create',{title:'Tarefa de sexta',client:'Empresa Horizonte',category:'task',dateOnly:'2030-01-11'});
+    await make('create',{title:'Tarefa priorizada',category:'task',dateOnly:'2030-01-11',priority:'Urgente'});
     await make('create',{title:'Reunião de sexta',category:'meeting',start:'2030-01-11T10:00'});
     await make('create',{title:'Reunião concluída de sexta',category:'meeting',start:'2030-01-11T13:00',status:'Concluído'});
     await page.clock.setFixedTime(new Date('2030-01-12T12:00:00-03:00'));
     await click('[data-action="today"]');
     const pending=page.locator('.timeline-pending');
-    await pending.getByRole('button',{name:'Tarefa de sexta, Urgente'}).waitFor();
+    const task=pending.getByRole('button',{name:'Tarefa de sexta, Empresa Horizonte, Agendado'});
+    await task.waitFor();
+    await task.getByText('Empresa Horizonte',{exact:true}).waitFor();
+    await pending.getByRole('button',{name:'Tarefa priorizada, Urgente'}).waitFor();
     await pending.getByRole('button',{name:'Reunião de sexta, Urgente'}).waitFor();
     assert.equal(await pending.getByText('Reunião concluída de sexta').count(),0);
     assert.equal(await page.locator('.event-open').getByText('Reunião de sexta').count(),0);
-    await pending.getByRole('button',{name:'Tarefa de sexta, Urgente'}).click();
+    await task.click();
+    assert.equal(await page.getByRole('dialog').getByText('Normal',{exact:true}).count(),1);
     await page.getByRole('dialog').getByRole('button',{name:'Concluir',exact:true}).click();
-    await pending.getByRole('button',{name:'Tarefa de sexta, Urgente'}).waitFor({state:'detached'});
-    console.log('✓ Pendências passam para o dia seguinte como urgentes e somem ao concluir');
+    await task.waitFor({state:'detached'});
+    console.log('✓ Pendências reaparecem, preservando a prioridade das tarefas internas');
 
     await click('[data-action="nav"][data-id="team"]');
     await page.getByLabel('Colaborador',{exact:true}).selectOption('all');

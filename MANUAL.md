@@ -6,7 +6,8 @@ Entre com sua conta de colaborador. Se ainda precisar de acesso, clique em **Cri
 
 - Clique em **Novo agendamento**, pressione **N** ou clique em um horário vazio. Informe o título e o tipo. O formulário sugere um horário livre. Para registrar só a data, marque **Sem horário definido** e escolha a data.
 - Use as setas e o botão **Hoje** para navegar. Clique na data central para ir a uma data específica. Alterne entre **Dia**, **Semana**, **Mês** e **Lista**.
-- Atividades de dias anteriores que continuam abertas aparecem em **Pendências** na agenda de hoje com a marca **Urgente**. Tarefas internas aparecem também nos dias seguintes enquanto estiverem abertas, mesmo quando foram criadas sem data. A pendência usa o mesmo registro e preserva o horário original. Ao concluir ou cancelar, ela sai das pendências.
+- Preencha **Cliente ou empresa** para mostrar o nome da empresa junto ao título da atividade na Agenda.
+- Atividades de dias anteriores que continuam abertas aparecem em **Pendências** na agenda de hoje. A marca **Urgente** é automática para os demais tipos de agendamento. Tarefas internas reaparecem nos dias seguintes com a prioridade escolhida, mesmo quando foram criadas sem data. A pendência usa o mesmo registro e preserva o horário original. Ao concluir ou cancelar, ela sai das pendências.
 - Arraste um compromisso no modo Dia ou Semana para mover seu horário. Arraste sua borda inferior para mudar a duração. Pelo teclado, foque a borda e use as setas para ajustar 15 minutos. A alternativa pelo menu é **Reagendar**.
 - Em caso de sobreposição, a Agenda mostra quais compromissos estão no mesmo horário. Você pode ajustar o horário ou confirmar.
 - Em **Observações, anexos e outros detalhes**, escreva observações, selecione arquivos ou cole imagens no campo de texto com **Ctrl+V**. É possível criar até 24 ocorrências diárias, semanais ou quinzenais. Os horários são avaliados juntos antes de gravar as ocorrências.
