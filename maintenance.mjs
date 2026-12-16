@@ -31,8 +31,9 @@ try {
   checked=new DatabaseSync(source,{ readOnly:true });
   const version=checked.prepare('PRAGMA user_version').get().user_version;
   if (checked.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok' ||
-      ![1,2].includes(version) ||
-      (version===2 && !checked.prepare("SELECT 1 FROM sqlite_schema WHERE name='account_requests'").get()) ||
+      ![1,2,3].includes(version) ||
+      (version>=2 && !checked.prepare("SELECT 1 FROM sqlite_schema WHERE name='account_requests'").get()) ||
+      (version>=3 && !checked.prepare("SELECT 1 FROM sqlite_schema WHERE name='request_attachments'").get()) ||
       !checked.prepare("SELECT 1 FROM sqlite_schema WHERE name='appointments'").get() ||
       !checked.prepare("SELECT 1 FROM sqlite_schema WHERE name='attachments'").get() ||
       checked.prepare('PRAGMA foreign_key_check').get()) throw new Error('O arquivo não é um backup íntegro desta versão da Agenda Alldev.');

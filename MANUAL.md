@@ -8,13 +8,15 @@ Entre com sua conta de colaborador. Se ainda precisar de acesso, clique em **Cri
 - Use as setas e o botão **Hoje** para navegar. Clique na data central para ir a uma data específica. Alterne entre **Dia**, **Semana**, **Mês** e **Lista**.
 - Arraste um compromisso no modo Dia ou Semana para mover seu horário. Arraste sua borda inferior para mudar a duração. Pelo teclado, foque a borda e use as setas para ajustar 15 minutos. A alternativa pelo menu é **Reagendar**.
 - Em caso de sobreposição, a Agenda mostra quais compromissos estão no mesmo horário. Você pode ajustar o horário ou confirmar.
-- Em **Informações adicionais**, preencha detalhes quando necessários. É possível criar até 24 ocorrências diárias, semanais ou quinzenais. Os horários são avaliados juntos antes de gravar as ocorrências.
+- Em **Observações, anexos e outros detalhes**, escreva observações, selecione arquivos ou cole imagens no campo de texto com **Ctrl+V**. É possível criar até 24 ocorrências diárias, semanais ou quinzenais. Os horários são avaliados juntos antes de gravar as ocorrências.
 - Clique em um compromisso para ver dados, anexos e histórico. Use o menu de ações para editar, reagendar, transferir, convidar, concluir ou cancelar.
 - Use **Ctrl+K** para buscar seus compromissos por título, cliente ou descrição.
 
 ## Agenda da equipe
 
 Selecione quem você deseja consultar. A opção **Comparar com minha agenda** mostra, lado a lado, as duas agendas do dia selecionado. Compromissos pessoais e agendas marcadas como privadas aparecem como **Ocupado** aos demais colaboradores. Os dados internos ficam visíveis aos envolvidos.
+
+No seletor **Colaborador**, escolha **Toda a equipe** para ver os horários do dia de todos os colaboradores ativos, lado a lado. Sua agenda continua editável. As agendas dos colegas ficam disponíveis para consulta, conforme as permissões de acesso.
 
 ## Atribuição, transferência e convite
 
@@ -25,6 +27,10 @@ Selecione quem você deseja consultar. A opção **Comparar com minha agenda** m
 | Convidar um participante | No compromisso existente, clique em **Convidar**. | O compromisso passa a aparecer nas duas agendas, com o mesmo identificador. |
 
 Na Caixa de Entrada, abra uma solicitação e selecione **Aceitar**, **Recusar** ou **Sugerir outro horário**. A opção de sugerir devolve o horário ao remetente para confirmação. O aceite confirma apenas quando o servidor valida a ação. Ao concluir um atendimento recebido, a Agenda avisa os envolvidos. Use **Histórico** ou abra o compromisso para consultar a sequência de alterações.
+
+Administradores podem clicar em **Caixa de Entrada → Delegar à equipe** para publicar uma tarefa aberta. Os demais colaboradores e administradores ativos recebem uma notificação com o nome de quem publicou e o título da tarefa. Em **Disponíveis**, a primeira pessoa que clicar em **Assumir tarefa** fica com ela na agenda. Sem data e hora definidas, a tarefa aparece no dia em que for assumida, na faixa **Sem horário**. O administrador pode acompanhar quem assumiu em **Enviadas**.
+
+Em **Adicionar observação**, você pode anexar arquivos e colar imagens. Os anexos enviados com uma tarefa de equipe ficam visíveis para quem pode assumi-la e acompanham a tarefa quando ela entra na Agenda.
 
 ## Atendimentos e preferências
 

@@ -6,13 +6,13 @@ Agenda interna em português para atendimentos, reuniões, compromissos e contin
 
 | Recurso | Link |
 | --- | --- |
-| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.3.2/Agenda-Alldev-Instalador-x64.exe) |
+| Instalador para Windows x64 | [Baixar Agenda-Alldev-Instalador-x64.exe](https://github.com/FellipeLyra/agenda-alldev/releases/download/v1.4.0/Agenda-Alldev-Instalador-x64.exe) |
 | Manual de uso | [Abrir o manual](MANUAL.md) |
 | Instalação no Windows | [Ver instruções](#instalar-no-windows) |
 | Rede cabeada em poucos cliques | [Configurar HTTPS e acesso da equipe](#habilitar-acesso-pela-rede-local) |
 | Backup e recuperação | [Configurar backup e restaurar dados](#backup-e-recuperação) |
-| Código-fonte | [Baixar ZIP da versão 1.3.2](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.3.2.zip) |
-| Versão 1.3.2 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.3.2) |
+| Código-fonte | [Baixar ZIP da versão 1.4.0](https://github.com/FellipeLyra/agenda-alldev/archive/refs/tags/v1.4.0.zip) |
+| Versão 1.4.0 | [Ver a versão no GitHub](https://github.com/FellipeLyra/agenda-alldev/releases/tag/v1.4.0) |
 
 ## Capturas de tela
 
@@ -32,7 +32,7 @@ Organize os agendamentos em colunas por status. Os cartões usam as cores das ca
 
 ### Agenda da equipe
 
-Compare sua agenda com a de um colaborador para encontrar um horário em comum.
+Compare sua agenda com a de um colaborador ou escolha **Toda a equipe** para encontrar um horário em comum.
 
 ![Agenda da equipe com os horários de dois colaboradores lado a lado](docs/imagens/agenda-da-equipe.png)
 

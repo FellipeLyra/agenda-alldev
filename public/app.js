@@ -10,6 +10,8 @@ navHint.setAttribute('aria-hidden','true');
 document.body.append(navHint);
 const storage = 'agenda-alldev:';
 const kanbanDragType = 'application/x-agenda-alldev-appointment';
+const teamDelegation = 'Delegação geral';
+const everyCollaborator = 'all';
 const local = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(storage+key)) ?? fallback; } catch { return fallback; } },
   set(key,value) { localStorage.setItem(storage+key,JSON.stringify(value)); },
@@ -79,6 +81,8 @@ const options = (values,current) => values.map(value=>{
 }).join('');
 const people = (exclude='') => state.users.filter(u=>u.active && u.id!==exclude).map(u=>[u.id,u.name]);
 const own = () => state.me?.id;
+const wholeTeam = () => page==='team'&&team===everyCollaborator;
+const teamDayView = () => wholeTeam()||(page==='team'&&compare&&team!==own());
 function motionTiming() {
   if (matchMedia('(prefers-reduced-motion:reduce)').matches) return null;
   const style=getComputedStyle(document.documentElement);
@@ -258,7 +262,11 @@ function appointments() {
 function taskSet(owner,collection) {
   return collection.filter(a=>a.owner===owner || a.participants?.includes(owner));
 }
-const currentPending = () => state.requests.filter(r=>r.recipient===own() && r.status==='Pendente' || r.sender===own() && r.status==='Horário sugerido');
+const openDelegation = r => r.kind===teamDelegation&&!r.recipient&&r.status==='Pendente';
+const canClaim = r => openDelegation(r)&&r.sender!==own();
+const requestRecipient = r => openDelegation(r)?'Toda a equipe':person(r.recipient);
+const requestStatus = r => openDelegation(r)?'Disponível':r.kind===teamDelegation&&r.status==='Aceita'?'Assumida':r.status;
+const currentPending = () => state.requests.filter(r=>canClaim(r)||r.recipient===own()&&r.status==='Pendente'||r.sender===own()&&r.status==='Horário sugerido');
 function renderConnection() {
   const node=document.querySelector('#network');
   if (!node) return;
@@ -301,8 +309,8 @@ function header() {
 }
 function dateTitle() {
   const today=civil(date)===civil(new Date());
-  if (view==='Mês') return cap(months.format(date));
-  if (view==='Semana') {
+  if (!teamDayView()&&view==='Mês') return cap(months.format(date));
+  if (!teamDayView()&&view==='Semana') {
     const first=addDay(date,-(date.getDay()+6)%7);
     return dayMonth.format(first)+' – '+dayMonth.format(addDay(first,6));
   }
@@ -311,8 +319,9 @@ function dateTitle() {
 function toolbar() {
   return '<div class="agenda-toolbar"><div class="date-tools">'+iconButton('previous','left','Período anterior')+
     '<button class="date-selector" data-action="date">'+icon('calendar',19)+'<span>'+esc(dateTitle())+'</span></button>'+iconButton('next','right','Próximo período')+
-    button('today','Hoje')+'</div><div class="agenda-tools"><div class="segments" aria-label="Visualização">'+['Dia','Semana','Mês','Lista'].map(mode=>tabButton('view',mode,view===mode)).join('')+
-    '</div>'+button('new','Novo agendamento','plus','primary')+'</div></div>';
+    button('today','Hoje')+'</div><div class="agenda-tools">'+(wholeTeam()?'':'<div class="segments" aria-label="Visualização">'+
+      ['Dia','Semana','Mês','Lista'].map(mode=>tabButton('view',mode,view===mode)).join('')+'</div>')+
+    button('new','Novo agendamento','plus','primary')+'</div></div>';
 }
 function dayEvents(list,d) {
   const day=civil(d), start=day+'T00:00',end=civil(addDay(d,1))+'T00:00';
@@ -364,7 +373,7 @@ function rangeFor(days,lists) {
   days.forEach((d,i)=>dayEvents(lists[i],d).forEach(a=>{const t=segment(a,d); starts.push(t.start);ends.push(t.end);}));
   return [Math.max(0,Math.floor(Math.min(...starts)/60)*60),Math.min(1440,Math.ceil(Math.max(...ends)/60)*60)];
 }
-function timeline(days, lists, titles, editable, compact=false) {
+function timeline(days, lists, titles, editable, compact=false, overview=false) {
   const [first,last]=rangeFor(days,lists);
   const scale=compact?1:1.12, height=(last-first)*scale;
   const steps=Array.from({ length:(last-first)/60+1 },(_,i)=>first+i*60);
@@ -379,7 +388,8 @@ function timeline(days, lists, titles, editable, compact=false) {
   const untimed=days.map((d,i)=>lists[i].filter(a=>!a.start&&a.dateOnly===civil(d)));
   const datedRow=untimed.some(items=>items.length)?'<div class="timeline-head timeline-dated"><span>Sem horário</span>'+untimed.map(items=>'<div>'+
     items.map(a=>calendarChip(a,a.title)).join('')+'</div>').join('')+'</div>':'';
-  return '<div class="timeline-scroll"><div class="timeline '+(compact?'multi':'')+'" style="--body-height:'+height+'px;--days:'+days.length+'">'+
+  return '<div class="timeline-scroll"'+(overview?' tabindex="0" aria-label="Horários da equipe" role="region"':'')+
+    '><div class="timeline'+(compact?' multi':'')+(overview?' team-overview':'')+'" style="--body-height:'+height+'px;--days:'+days.length+'">'+
     (titles.length?'<div class="timeline-head"><span></span>'+titles.map(t=>'<strong>'+esc(t)+'</strong>').join('')+'</div>':'')+
     datedRow+'<div class="timeline-body">'+labels+cols+'</div></div></div>';
 }
@@ -416,10 +426,15 @@ function agendaMain(all) {
     return '<section class="calendar-surface">'+blank('lock','Acesso à agenda da equipe restrito','Consulte o administrador para solicitar acesso.')+'</section>';
   }
   const owner=teamPage?(team||own()):own();
-  const shown=taskSet(owner,all).filter(a=>a.status!=='Cancelado');
+  const visible=all.filter(a=>a.status!=='Cancelado');
+  const shown=taskSet(owner,visible);
   let content;
-  if (teamPage && compare && team!==own()) {
-    content=timeline([date,date],[taskSet(own(),all).filter(a=>a.status!=='Cancelado'),shown],['Minha agenda',person(owner)],[true,false],true);
+  if (wholeTeam()) {
+    const coworkers=[[own(),'Minha agenda'],...people(own())];
+    content=timeline(coworkers.map(()=>date),coworkers.map(([id])=>taskSet(id,visible)),coworkers.map(([,name])=>name),
+      coworkers.map(([id])=>id===own()),true,true);
+  } else if (teamDayView()) {
+    content=timeline([date,date],[taskSet(own(),visible),shown],['Minha agenda',person(owner)],[true,false],true);
   } else if (view==='Dia') {
     content=timeline([date],[shown],[],[owner===own()]);
   } else if (view==='Semana') {
@@ -432,9 +447,11 @@ function agendaMain(all) {
     content='<div class="agenda-list">'+(list.map(a=>listRow(a,teamPage)).join('') || blank('calendar','Nenhum compromisso neste período','Mude a data ou crie um agendamento.'))+'</div>';
   }
   return '<section class="calendar-surface" aria-label="Calendário">'+toolbar()+(teamPage?
-    '<div class="team-bar"><label>Colaborador <select data-change="team" aria-label="Colaborador">'+options(people(),owner)+'</select></label>'+
-    (owner!==own()?'<span class="pill">'+icon('lock',14)+' Somente leitura</span>':'')+
-    '<label class="check-label"><input type="checkbox" data-change="compare"'+checked(compare)+(owner===own()?' disabled':'')+'> Comparar com minha agenda</label></div>':'')+
+    '<div class="team-bar"><label>Colaborador <select data-change="team" aria-label="Colaborador">'+
+    options([[everyCollaborator,'Toda a equipe'],...people()],owner)+'</select></label>'+
+    (wholeTeam()?'<span class="pill">'+icon('lock',14)+' Agendas dos colegas em leitura</span>':
+      (owner!==own()?'<span class="pill">'+icon('lock',14)+' Somente leitura</span>':'')+
+      '<label class="check-label"><input type="checkbox" data-change="compare"'+checked(compare)+(owner===own()?' disabled':'')+'> Comparar com minha agenda</label>')+'</div>':'')+
     '<div class="calendar-content">'+content+'</div></section>';
 }
 function freeMinutes(list,d) {
@@ -504,9 +521,14 @@ function render(animateSelector,timing) {
   const all=appointments();
   const agenda=['agenda','team'].includes(page);
   const panel=page==='agenda'&&!hideSide;
+  const teamScroll=wholeTeam()?root.querySelector('.team-overview')?.parentElement.scrollLeft:0;
   root.innerHTML='<div class="app-shell'+(sidebarIsCompact()?' sidebar-compact':'')+'">'+navigation()+'<div class="sidebar-scrim" aria-hidden="true" data-action="mobile"></div><main class="app-main">'+header()+
     (agenda?'<div class="workspace '+(panel?'with-panel':'')+'">'+agendaMain(all)+(panel?rightPanel(all):'')+'</div>':
       '<section class="page-surface">'+(page==='inbox'?inboxPage():page==='kanban'?kanbanPage(all):page==='work'?workPage(all):page==='history'?historyPage(all):settingsPage())+'</section>')+'</main></div>';
+  if (teamScroll) {
+    const timeline=root.querySelector('.team-overview');
+    if (timeline) timeline.parentElement.scrollLeft=teamScroll;
+  }
   renderConnection(); tick();
   if (animateSelector) enterContent(root.querySelector(animateSelector),timing);
 }
@@ -542,11 +564,13 @@ function showNavHint(button) {
   navHint.classList.add('visible');
 }
 function inboxPage() {
-  const categories=['Recebidas','Enviadas','Pendentes','Aceitas','Recusadas','Finalizadas'];
-  const list=state.requests.filter(r=>inbox==='Recebidas'?r.recipient===own():inbox==='Enviadas'?r.sender===own():inbox==='Pendentes'?['Pendente','Horário sugerido'].includes(r.status):r.status===inbox.slice(0,-1));
+  const categories=['Recebidas','Disponíveis','Enviadas','Pendentes','Aceitas','Recusadas','Finalizadas'];
+  const list=state.requests.filter(r=>inbox==='Recebidas'?r.recipient===own()||canClaim(r):inbox==='Disponíveis'?canClaim(r):
+    inbox==='Enviadas'?r.sender===own():inbox==='Pendentes'?['Pendente','Horário sugerido'].includes(r.status):r.status===inbox.slice(0,-1));
   return '<div class="page-tools"><div class="segments wrap" aria-label="Filtrar solicitações">'+categories.map(k=>tabButton('inbox-tab',k,k===inbox)).join('')+'</div>'+
-    button('assign','Atribuir atividade','plus','primary')+'</div><div class="page-results">'+
-    (list.length?'<div class="records">'+list.map(r=>'<button class="list-row" data-action="request-detail"'+idAttr(r.id)+'><span class="list-icon request-symbol">'+icon(r.kind==='Convite'?'users':r.kind==='Transferência'?'repeat':'inbox',20)+'</span><span class="row-title"><strong>'+esc(r.title)+'</strong><small>'+esc(r.kind+' · '+person(r.sender)+' → '+person(r.recipient)+(r.client?' · '+r.client:''))+'</small></span><span class="row-date">'+esc(dateLabel(r.start))+'</span><span class="pill">'+esc(r.status)+'</span>'+icon('right',17)+'</button>').join('')+'</div>':
+    '<div class="button-row">'+(state.me.role==='admin'?button('delegate-team','Delegar à equipe','users','secondary',net==='Offline'?'disabled':''):'')+
+    button('assign','Atribuir atividade','plus','primary')+'</div></div><div class="page-results">'+
+    (list.length?'<div class="records">'+list.map(r=>'<button class="list-row" data-action="request-detail"'+idAttr(r.id)+'><span class="list-icon request-symbol">'+icon(r.kind==='Convite'||r.kind===teamDelegation?'users':r.kind==='Transferência'?'repeat':'inbox',20)+'</span><span class="row-title"><strong>'+esc(r.title)+'</strong><small>'+esc(r.kind+' · '+person(r.sender)+' → '+requestRecipient(r)+(r.client?' · '+r.client:''))+'</small></span><span class="row-date">'+esc(appointmentDateLabel({...r,dateOnly:r.draft?.dateOnly}))+'</span><span class="pill">'+esc(requestStatus(r))+'</span>'+icon('right',17)+'</button>').join('')+'</div>':
       blank('inbox','Nenhuma solicitação nesta seção','As atividades compartilhadas aparecerão aqui.'))+'</div>';
 }
 function statusControl(a,label) {
@@ -647,7 +671,9 @@ function scheduleValues({start='',endDate='',endTime=''}) {
   const end=endTime ? (endDate || start.slice(0,10))+'T'+endTime : endDate;
   return {start,end};
 }
-const filesField = '<label class="full">Anexos locais<input name="files" type="file" multiple><small>Até seis arquivos de 5 MB por operação.</small></label>';
+const filesField = '<div class="full attachment-field"><label>Anexos<input name="files" type="file" multiple data-change="files"></label>'+
+  '<small class="subtle">Selecione arquivos ou cole uma imagem no campo de texto com Ctrl+V. Até seis arquivos de 5 MB.</small>'+
+  '<div class="attachment-queue" aria-live="polite"></div></div>';
 function suggested(day=civil(date),owner=own()) {
   const p=state.settings, duration=p.duration||60;
   const d=new Date(day+'T12:00'), appointmentsOfDay=dayEvents(taskSet(owner,appointments()),d).filter(x=>x.end&&!ended(x)).map(a=>segment(a,d));
@@ -661,37 +687,39 @@ function suggested(day=civil(date),owner=own()) {
   const preferred=day+'T'+p.start;
   return [preferred,localTime(new Date(+new Date(preferred)+duration*60000))];
 }
-function formAppointment(a = {}, start, { duplicate=false,assignment=false,draft=true }={}) {
+function formAppointment(a = {}, start, { duplicate=false,assignment=false,delegation=false,draft=true }={}) {
   const editing=Boolean(a.id)&&!duplicate;
   const isNew=!editing;
-  const key = !editing&&!duplicate&&draft ? 'draft:'+own()+':'+(assignment?'assign':'appointment') : '';
+  const key = !editing&&!duplicate&&draft ? 'draft:'+own()+':'+(delegation?'delegation':assignment?'assign':'appointment') : '';
   const saved = key && !start ? local.get(key,null) : null;
   const value=saved ? {...saved,...(Object.hasOwn(saved,'end') ? {} : scheduleValues(saved))} :
-    isNew ? { ...a,title:duplicate?a.title+' (cópia)':a.title,start:start||suggested()[0],end:'' } : a;
+    isNew ? { ...a,title:duplicate?a.title+' (cópia)':a.title,start:delegation?'':start||suggested()[0],end:'' } : a;
   const recipients=assignment?people(own()):people();
   const type=value.category||'service';
-  const availableStatuses=statusOptions(editing?a.status:'');
-  openModal(editing?'Editar compromisso':assignment?'Atribuir atividade':duplicate?'Duplicar compromisso':'Novo agendamento',
-    '<form data-form="appointment" class="form-grid" data-id="'+esc(editing?a.id:'')+'" data-version="'+esc(editing?a.version:'')+'" data-assignment="'+assignment+'">'+
+  const availableStatuses=statusOptions(editing?a.status:'').filter(status=>!delegation||!['Concluído','Cancelado','Transferido'].includes(status));
+  openModal(delegation?'Delegar tarefa à equipe':editing?'Editar compromisso':assignment?'Atribuir atividade':duplicate?'Duplicar compromisso':'Novo agendamento',
+    (delegation?'<p class="modal-lead">A tarefa entra na agenda da primeira pessoa que assumir. Sem data marcada, aparece no dia do aceite.</p>':'')+
+    '<form data-form="appointment" class="form-grid" data-id="'+esc(editing?a.id:'')+'" data-version="'+esc(editing?a.version:'')+'" data-delegation="'+delegation+'">'+
     '<div class="full">'+textField('title','Título',value.title,'placeholder="Ex. Atendimento ao cliente" autofocus maxlength="180" required')+'</div>'+
-    selectField('category','Tipo',state.categories.map(c=>[c.id,c.name]),type)+
+    (delegation?'<input type="hidden" name="category" value="task">':selectField('category','Tipo',state.categories.map(c=>[c.id,c.name]),type))+
     textField('client','Cliente ou empresa',value.client,'maxlength="180"')+
     scheduleFields(value.start,value.end)+
     '<div class="full schedule-help">'+button('suggest','Sugerir horário livre','clock','inline')+'<label class="check-label"><input name="unscheduled" type="checkbox" data-change="unscheduled"'+checked(!value.start&&!value.end)+'> Sem horário definido</label></div>'+
     '<div class="full date-only-field" hidden>'+textField('dateOnly','Data (opcional)',value.dateOnly,'type="date" disabled')+'</div>'+
-    (editing?'<div class="form-static"><span>Responsável</span><strong>'+esc(person(a.owner))+'</strong></div>':
+    (delegation?'<div class="form-static"><span>Destinatários</span><strong>Toda a equipe</strong></div>':editing?'<div class="form-static"><span>Responsável</span><strong>'+esc(person(a.owner))+'</strong></div>':
       selectField('owner','Responsável',recipients,value.owner&&recipients.some(([id])=>id===value.owner)?value.owner:assignment?recipients[0]?.[0]:own(),'required'))+
     selectField('status','Status',availableStatuses,availableStatuses.includes(value.status)?value.status:'Agendado')+
-    '<details class="full optional"><summary>Informações adicionais</summary><div class="form-grid">'+
+    '<details class="full optional"><summary>Observações, anexos e outros detalhes</summary><div class="form-grid">'+
     selectField('priority','Prioridade',state.priorities,value.priority||'Normal')+
     textField('reminder','Lembrete (min antes)',value.reminder||0,'type="number" min="0" max="10080"')+
     textarea('description','Descrição',value.description)+textarea('notes','Observações internas',value.notes)+
     (editing?textarea('log','Adicionar ao histórico'):'')+
+    (delegation?'<p class="full subtle">Os anexos ficam disponíveis para a equipe enquanto a tarefa está aberta.</p>':'')+
+    filesField+
     (isNew?textField('due','Prazo da atividade atribuída',value.due,'type="date"'):'')+
-    (!assignment?filesField:'')+
-    (isNew&&!assignment?'<label>Repetir<select name="step">'+options([['0','Não repetir'],['1','Diariamente'],['7','Semanalmente'],['14','A cada duas semanas']],value.step||'0')+'</select></label>'+textField('count','Total de ocorrências',value.count||2,'type="number" min="2" max="24"'):'')+
+    (isNew&&!assignment&&!delegation?'<label>Repetir<select name="step">'+options([['0','Não repetir'],['1','Diariamente'],['7','Semanalmente'],['14','A cada duas semanas']],value.step||'0')+'</select></label>'+textField('count','Total de ocorrências',value.count||2,'type="number" min="2" max="24"'):'')+
     '</div></details>'+
-    endForm(assignment?'Enviar solicitação':'Salvar compromisso')+'</form>','drawer');
+    endForm(delegation?'Publicar para a equipe':assignment?'Enviar solicitação':'Salvar compromisso')+'</form>','drawer');
   draftKey=key || undefined;
   const form=modal.querySelector('form');
   setUnscheduled(form,form.elements.unscheduled.checked);
@@ -705,7 +733,7 @@ async function detail(id) {
   const a=appointments().find(x=>x.id===id);
   if (!a) throw new Error('Compromisso indisponível.');
   const c=category(a.category);
-  const readonly=!a.writable || (page==='team' && team!==own() && (!compare || a.owner!==own()));
+  const readonly=!a.writable || (page==='team' && team!==own() && !teamDayView());
   const properties=[['Tipo',c.name],['Horário',appointmentDateLabel(a)+(a.end?' até '+finishLabel(a):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Prioridade',a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
   openModal(a.title,
     '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+
@@ -738,20 +766,22 @@ function share(a,kind) {
     selectField('recipient','Destinatário',people(own()),'','required')+selectField('priority','Prioridade',state.priorities,a.priority||'Normal')+
     (transfer?scheduleFields(a.start,a.end)+textField('due','Prazo de conclusão','','type="date"')+textarea('done','O que já foi realizado')+
       '<label class="full">O que ainda precisa ser feito<textarea name="remaining" maxlength="4000" rows="3" required></textarea></label>':'')+
-    textarea('note',transfer?'Orientações importantes':'Mensagem')+(transfer?filesField:'')+endForm(transfer?'Enviar transferência':'Enviar convite')+'</form>');
+    textarea('note',transfer?'Orientações importantes':'Mensagem')+filesField+endForm(transfer?'Enviar transferência':'Enviar convite')+'</form>');
 }
 function requestDetail(r) {
   if (!r) throw new Error('Solicitação indisponível.');
   const pending=r.status==='Pendente'&&r.recipient===own(), proposed=r.status==='Horário sugerido'&&r.sender===own();
-  const info=[['De',person(r.sender)],['Para',person(r.recipient)],['Cliente',r.client],['Horário sugerido',dateLabel(r.start)+(r.end?' até '+finishLabel(r):'')],['Prioridade',r.priority],['Status',r.status],['Enviada em',dateLabel(r.created)],['Prazo',r.due?r.due.split('-').reverse().join('/'):'']];
+  const schedule=appointmentDateLabel({...r,dateOnly:r.draft?.dateOnly})+(r.end?' até '+finishLabel(r):'');
+  const info=[['De',person(r.sender)],['Para',requestRecipient(r)],['Cliente',r.client],['Horário sugerido',schedule],['Prioridade',r.priority],['Status',requestStatus(r)],['Enviada em',dateLabel(r.created)],['Prazo',r.due?r.due.split('-').reverse().join('/'):'']];
   openModal(r.kind+' · '+r.title,'<dl class="detail-grid">'+info.filter(([,v])=>v).map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
     [['Descrição',r.draft?.description],['Observações',r.draft?.notes],['Realizado',r.done],['A fazer',r.remaining],['Orientações',r.note]].filter(([,v])=>v).map(([k,v])=>'<h3>'+k+'</h3><p class="preserve">'+esc(v)+'</p>').join('')+
     (r.files?.length && !['Recusada','Finalizada'].includes(r.status)?'<h3>Anexos compartilhados</h3><div class="file-list">'+r.files.map(f=>'<a href="/api/attachment/'+esc(f.id)+'">'+icon('download',16)+esc(f.name)+'</a>').join('')+'</div>':'')+
     (r.decisions?.length?'<h3>Respostas e observações</h3><ol class="mini-history">'+r.decisions.map(d=>'<li><p>'+esc(({ accept:'Aceite',decline:'Recusa',propose:'Sugestão de horário',note:'Observação' })[d.answer]+(d.note?' · '+d.note:''))+'</p><small>'+esc(person(d.actor)+' · '+dateLabel(d.at))+'</small></li>').join('')+'</ol>':'')+
-    '<div class="button-row detail-actions">'+(pending||proposed?button('reply','Aceitar','check','primary',idAttr(r.id)+' data-answer="accept"')+
+    '<div class="button-row detail-actions">'+(canClaim(r)?button('claim-task','Assumir tarefa','check','primary',idAttr(r.id)+(net==='Offline'?' disabled':'')):'')+
+    (pending||proposed?button('reply','Aceitar','check','primary',idAttr(r.id)+' data-answer="accept"')+
       (pending?button('reply','Sugerir outro horário','clock','secondary',idAttr(r.id)+' data-answer="propose"'):'')+
       button('reply','Recusar','close','secondary',idAttr(r.id)+' data-answer="decline"'):'')+
-    button('request-note','Adicionar observação','edit','secondary',idAttr(r.id))+'</div>');
+    (canClaim(r)?'':button('request-note','Adicionar observação','edit','secondary',idAttr(r.id)))+'</div>');
 }
 function replyForm(r,answer) {
   const accept=answer==='accept', propose=answer==='propose';
@@ -759,7 +789,8 @@ function replyForm(r,answer) {
   const exempt=(accept&&r.kind==='Convite')||r.status==='Horário sugerido';
   openModal(accept?'Aceitar solicitação':propose?'Sugerir outro horário':'Recusar solicitação',
     '<p class="modal-lead">'+esc(r.title)+'</p><form data-form="reply" data-id="'+esc(r.id)+'" data-answer="'+esc(answer)+'" data-time="'+(checkTime&&!exempt)+'" class="form-grid">'+
-    (checkTime?scheduleFields(r.start,r.end,propose):'')+textarea('note',accept?'Observação (opcional)':'Motivo (opcional)')+endForm(accept?'Confirmar aceite':propose?'Enviar sugestão':'Confirmar recusa')+'</form>');
+    (checkTime?scheduleFields(r.start,r.end,propose):'')+textarea('note',accept?'Observação (opcional)':'Motivo (opcional)')+filesField+
+    endForm(accept?'Confirmar aceite':propose?'Enviar sugestão':'Confirmar recusa')+'</form>');
 }
 function showMenu(anchor, id) {
   if (activeMenu?.dataset.id===id) { activeMenu.remove(); activeMenu=null; return; }
@@ -876,8 +907,8 @@ async function changeAppointmentStatus(id,status) {
   if (modal.open && modal.querySelector('[data-change="appointment-status"]')?.dataset.id===id) return detail(id);
 }
 function navigate(step) {
-  if (view==='Mês' && !(page==='team'&&compare)) date=monthAt(date,step);
-  else date=addDay(date,view==='Semana'&&!(page==='team'&&compare)?step*7:step);
+  if (view==='Mês'&&!teamDayView()) date=monthAt(date,step);
+  else date=addDay(date,view==='Semana'&&!teamDayView()?step*7:step);
   mini=monthAt(date);render('.calendar-content');
 }
 async function action(element,event) {
@@ -933,6 +964,20 @@ async function action(element,event) {
     case 'assign':
       if (!people(own()).length) throw new Error('Cadastre outro colaborador para atribuir uma atividade.');
       return formAppointment({},undefined,{ assignment:true });
+    case 'delegate-team': return formAppointment({},undefined,{delegation:true});
+    case 'claim-task':
+      element.disabled=true;
+      try {
+        await operation('claimTask',{id},{confirmable:true});
+        modal.close();
+        announce('Tarefa assumida e adicionada à sua agenda.');
+      } catch(error) {
+        if (error.claimed) {modal.close();await refresh();}
+        throw error;
+      } finally {
+        element.disabled=false;
+      }
+      return;
     case 'slot': {
       const column=element.closest('.day-column');
       const offset=event.detail?Math.floor((event.clientY-element.getBoundingClientRect().top)/Number(column.dataset.scale)/15)*15:0;
@@ -961,7 +1006,12 @@ async function action(element,event) {
     case 'finish': return mark(appointment,'Concluído');
     case 'cancel': return mark(appointment,'Cancelado');
     case 'request-detail': return requestDetail(request);
-    case 'request-note': return openModal('Adicionar observação','<form class="form-grid" data-form="requestNote" data-id="'+esc(id)+'"><label class="full">Observação<textarea name="note" rows="3" maxlength="4000" required autofocus></textarea></label>'+endForm('Salvar observação')+'</form>');
+    case 'request-note': return openModal('Adicionar observação','<form class="form-grid" data-form="requestNote" data-id="'+esc(id)+
+      '"><label class="full">Observação<textarea name="note" rows="3" maxlength="4000" autofocus></textarea></label>'+filesField+endForm('Salvar observação')+'</form>');
+    case 'remove-file': {
+      const input=element.form.elements.files;
+      return setFiles(input,[...input.files].filter((_,index)=>index!==Number(id)));
+    }
     case 'reply': return replyForm(request,element.dataset.answer);
     case 'search': return findModal();
     case 'notifications': return notices();
@@ -1069,6 +1119,17 @@ async function readFiles(form) {
     reader.readAsDataURL(file);
   })));
 }
+function renderFileQueue(input) {
+  input.closest('.attachment-field').querySelector('.attachment-queue').innerHTML=[...input.files].map((file,index)=>
+    '<div class="file-pending"><span>'+esc(file.name)+'</span>'+
+    iconButton('remove-file','close','Remover '+file.name,idAttr(index))+'</div>').join('');
+}
+function setFiles(input,files) {
+  const data=new DataTransfer();
+  for (const file of files) data.items.add(file);
+  input.files=data.files;
+  renderFileQueue(input);
+}
 async function submit(form) {
   const input=new FormData(form), data=Object.fromEntries(input), type=form.dataset.form;
   let newlyCompleted;
@@ -1116,8 +1177,11 @@ async function submit(form) {
       await operation('edit',d,{ offline:true,confirmable:true });
       if (completedNow) newlyCompleted=appointments().find(item=>item.id===d.id);
       if (!newlyCompleted) announce('Compromisso atualizado.');
+    } else if (form.dataset.delegation==='true') {
+      await operation('send',{...d,kind:teamDelegation});
+      inbox='Enviadas';
+      announce('Tarefa publicada para a equipe.');
     } else if (d.owner!==own()) {
-      if(d.files.length)throw new Error('Adicione anexos após o aceite, no compromisso atribuído.');
       await operation('send',{ ...d,kind:'Atribuição',recipient:d.owner });
       announce('Atividade enviada para '+person(d.owner)+'.');
     } else if (Number(d.step)>0) {
@@ -1133,10 +1197,10 @@ async function submit(form) {
     announce('Solicitação enviada.');
   } else if (type==='reply') {
     const answer=form.dataset.answer;
-    await operation('reply',{ id:form.dataset.id,answer,note:data.note,...(form.dataset.time==='true'?scheduleValues(data):{}) },{ confirmable:true });
+    await operation('reply',{ id:form.dataset.id,answer,note:data.note,files:await readFiles(form),...(form.dataset.time==='true'?scheduleValues(data):{}) },{ confirmable:true });
     announce(answer==='accept'?'Aceite confirmado.':answer==='decline'?'Solicitação recusada.':'Sugestão enviada.');
   } else if (type==='requestNote') {
-    await operation('requestNote',{id:form.dataset.id,note:data.note});
+    await operation('requestNote',{id:form.dataset.id,note:data.note,files:await readFiles(form)});
     announce('Observação salva.');
   } else if (type==='settings') {
     if(data.native==='on') {
@@ -1199,6 +1263,7 @@ document.addEventListener('input',event=>{
 });
 document.addEventListener('change',event=>{
   const el=event.target;
+  if(el.dataset.change==='files')renderFileQueue(el);
   if(el.dataset.change==='presence')void operation('settings',{presence:el.value}).catch(error=>announce(error.message,'error'));
   if(el.dataset.change==='team'){team=el.value;render('.calendar-content');}
   if(el.dataset.change==='compare'){compare=el.checked;render('.calendar-content');}
@@ -1208,6 +1273,22 @@ document.addEventListener('change',event=>{
     void changeAppointmentStatus(id,status).catch(error=>announce(error.message,'error'));
   }
   if(el.dataset.change==='unscheduled')setUnscheduled(el.form,el.checked);
+});
+document.addEventListener('paste',event=>{
+  if (!event.target.matches('textarea')) return;
+  const input=event.target.form?.elements.files;
+  const images=[...(event.clipboardData?.files||[])].filter(file=>file.type.startsWith('image/'));
+  if (!input||!images.length) return;
+  event.preventDefault();
+  const existing=[...input.files];
+  if(existing.length+images.length>6||images.some(file=>!file.size||file.size>5*1024**2)) {
+    announce('Selecione até seis arquivos de 5 MB, com conteúdo.','error');
+    return;
+  }
+  const extensions={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif','image/bmp':'bmp'};
+  const pasted=images.map((image,index)=>new File([image],
+    'imagem-colada-'+(existing.length+index+1)+'.'+(extensions[image.type]||'img'),{type:image.type}));
+  setFiles(input,[...existing,...pasted]);
 });
 document.addEventListener('keydown',event=>{
   if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&own()){ event.preventDefault();findModal();return; }

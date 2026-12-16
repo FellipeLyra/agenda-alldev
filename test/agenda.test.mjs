@@ -101,6 +101,52 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     assert.equal(a.start,'');
   });
 
+  await t.test('delegação geral notifica a equipe e apenas uma pessoa assume a tarefa',async()=>{
+    await fellipe.action('user',{name:'Rita',username:'rita',role:'admin',password:pass});
+    const rita=client(server.origin);
+    const secondAdmin=await rita.login('rita');
+    const upload={name:'orientacoes.txt',content:Buffer.from('Instruções de teste').toString('base64')};
+    const task={kind:'Delegação geral',category:'task',title:'Conferir os pedidos',description:'Validar as quantidades.',notes:'Detalhe interno.',files:[upload]};
+    assert.equal((await joao.operation('send',task)).status,403);
+    const operationId=getId();
+    const id=await fellipe.action('send',task,operationId);
+    assert.equal(await fellipe.action('send',task,operationId),id);
+    await fellipe.action('requestNote',{id,files:[{...upload,name:'adendo.txt'}]});
+    assert.equal((await fellipe.operation('claimTask',{id})).status,403);
+    for (const recipient of [joao,rita]) {
+      const state=await recipient.ok('state');
+      const entry=state.requests.find(r=>r.id===id);
+      assert.equal(entry.recipient,null);
+      assert.equal(entry.draft.description,'Validar as quantidades.');
+      assert.equal(entry.draft.notes,undefined);
+      assert.deepEqual(entry.files.map(file=>file.name),['orientacoes.txt','adendo.txt']);
+      assert.equal(await (await recipient.attachment(entry.files[0].id)).text(),'Instruções de teste');
+      assert.equal(state.appointments.some(a=>a.title===task.title),false);
+      assert.equal(state.notifications.filter(n=>n.message==='Fellipe criou uma tarefa para a equipe · Conferir os pedidos').length,1);
+    }
+    const results=await Promise.all([joao,rita].map(recipient=>recipient.operation('claimTask',{id})));
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+    const winnerIndex=results.findIndex(r=>r.status===200);
+    const winner=[joao,rita][winnerIndex], loser=[rita,joao][winnerIndex];
+    const appointmentId=results[winnerIndex].body.result;
+    const winnerId=[member.id,secondAdmin.id][winnerIndex];
+    assert.equal(await winner.action('claimTask',{id}),appointmentId);
+    const owned=appointment(await winner.ok('state'),appointmentId);
+    assert.equal(owned.owner,winnerId);
+    assert.equal(owned.start,'');
+    assert.match(owned.dateOnly,/^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(owned.notes,'Detalhe interno.');
+    const files=(await winner.ok('appointment/'+appointmentId)).files;
+    assert.deepEqual(files.map(file=>file.name).sort(),['adendo.txt','orientacoes.txt']);
+    assert.equal((await loser.attachment(files[0].id)).status,404);
+    assert.equal((await loser.ok('state')).requests.some(r=>r.id===id),false);
+    const creator=await fellipe.ok('state');
+    assert.equal(creator.requests.find(r=>r.id===id).recipient,winnerId);
+    assert.deepEqual(creator.requests.find(r=>r.id===id).decisions.map(decision=>decision.answer),['note','accept']);
+    assert.equal(creator.appointments.filter(a=>a.title===task.title).length,1);
+    assert.ok(creator.notifications.some(n=>n.message.includes('assumiu a tarefa · Conferir os pedidos')));
+  });
+
   await t.test('colunas do Kanban são status compartilhados entre todos os tipos de agendamento',async()=>{
     const first=await fellipe.action('taskStatus',{name:'  Em   revisão '});
     const second=await joao.action('appointmentStatus',{name:'Bloqueada'});

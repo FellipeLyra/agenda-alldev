@@ -174,6 +174,10 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .timeline-scroll {overflow-x:auto;overflow-y:hidden;padding:9px 13px 20px}
 .timeline {padding:11px 0 0}
 .timeline.multi {min-width:max(100%,calc(var(--days)*98px + 55px))}
+.timeline.team-overview {min-width:max(100%,calc(var(--days)*150px + 61px))}
+.team-overview .timeline-hours,.team-overview .timeline-head>span:first-child {
+  position:sticky;left:0;z-index:6;background:var(--surface);
+}
 .timeline-head,.timeline-body {display:grid;grid-template-columns:61px repeat(var(--days),minmax(0,1fr))}
 .timeline-head {border-bottom:1px solid var(--line);margin-bottom:13px;text-align:center;color:var(--muted);font-size:.79rem}
 .timeline-head strong {padding:6px;border-left:1px solid var(--line)}
@@ -396,6 +400,15 @@ legend {font-size:.78rem;font-weight:650}
 .mini-history li {border-left:2px solid var(--line);padding:3px 0 8px 11px}
 .file-list {display:grid;gap:6px}
 .file-list a {display:flex;align-items:center;gap:6px;font-size:.82rem;overflow-wrap:anywhere}
+.attachment-field,.attachment-queue {display:grid;gap:6px;min-width:0}
+.attachment-queue:empty {display:none}
+.file-pending {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 7px 3px 9px;
+  background:var(--soft);border-radius:7px;font-size:.81rem;overflow-wrap:anywhere;
+}
+.file-pending .icon-btn {width:27px;min-height:25px;padding:0;background:transparent;border:0;box-shadow:none}
+.file-pending .icon-btn:hover {background:var(--surface)}
+.file-pending .icon-btn svg {width:15px;height:15px}
 .modal-buttons {margin:0 0 8px}
 .notice,.queue-item {padding:8px;border-bottom:1px solid var(--line);font-size:.84rem}
 .notice {display:flex;gap:9px;align-items:center}

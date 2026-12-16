@@ -46,7 +46,16 @@ if (one('PRAGMA user_version').user_version === 1) transaction(() => {
     password TEXT NOT NULL, requested_at TEXT NOT NULL
   ); PRAGMA user_version=2;`);
 });
+if (one('PRAGMA user_version').user_version === 2) transaction(() => {
+  db.exec(`CREATE TABLE request_attachments (
+    id TEXT PRIMARY KEY, request TEXT NOT NULL REFERENCES activity_requests(id),
+    name TEXT NOT NULL, content BLOB NOT NULL
+  );
+  CREATE INDEX request_attachment_request ON request_attachments(request);
+  PRAGMA user_version=3;`);
+});
 const defaultStatuses = ['Agendado','Em andamento','Aguardando retorno','Aguardando transferência','Transferido','Concluído','Cancelado'];
+const teamDelegation = 'Delegação geral';
 const priorities = ['Baixa','Normal','Alta','Urgente'];
 const clean = (v, max = 4000) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 const now = () => new Date().toISOString();
@@ -194,7 +203,7 @@ function persist(id, owner, time, data, version) {
   run('INSERT INTO appointments VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,start=excluded.start,finish=excluded.finish,version=excluded.version,data=excluded.data',
     id, owner, time.start, time.end, version, json(time.start&&data.dateOnly?{ ...data,dateOnly:'' }:data));
 }
-function attachments(id, files) {
+function attachments(id, files, pendingRequest=false) {
   if (!Array.isArray(files)) return [];
   required(files.length <= 6, 'Selecione até seis anexos por operação.');
   const added=[];
@@ -203,10 +212,18 @@ function attachments(id, files) {
     const bytes = Buffer.from(f.content, 'base64');
     required(bytes.length > 0 && bytes.length <= 5 * 1024 ** 2, 'Cada anexo deve ter até 5 MB.');
     const file={ id:randomUUID(),name:clean(f.name,180),size:bytes.length };
-    run('INSERT INTO attachments VALUES (?,?,?,?)', file.id, id, file.name, bytes);
+    const table=pendingRequest?'request_attachments':'attachments';
+    run('INSERT INTO '+table+' VALUES (?,?,?,?)', file.id, id, file.name, bytes);
     added.push(file);
   }
   return added;
+}
+function attachToRequest(request,files) {
+  return attachments(request.appointment||request.id,files,!request.appointment);
+}
+function moveRequestAttachments(requestId,appointmentId) {
+  run('INSERT INTO attachments SELECT id,?,name,content FROM request_attachments WHERE request=?',appointmentId,requestId);
+  run('DELETE FROM request_attachments WHERE request=?',requestId);
 }
 function requestRecord(row) { return { ...parse(row.data), id:row.id, appointment:row.appointment, sender:row.sender, recipient:row.recipient, status:row.status }; }
 function categoryStart(d) {
@@ -225,6 +242,7 @@ function create(u, input) {
   return id;
 }
 function send(u, d) {
+  if (d.kind===teamDelegation) return publishTeamTask(u,d);
   required(['Atribuição','Transferência','Convite'].includes(d.kind), 'Tipo de solicitação inválido.');
   const recipient = user(d.recipient);
   required(recipient?.active && recipient.id !== u.id, 'Selecione outro colaborador ativo.');
@@ -240,11 +258,14 @@ function send(u, d) {
   const draft = isAssignment ? details(d) : null;
   if (d.kind === 'Transferência') required(clean(d.remaining), 'Informe o que ainda precisa ser feito.');
   const id = randomUUID();
-  const files = a ? attachments(a.id,d.files) : [];
-  const record = { kind:d.kind, ...time, title:a?.title ?? draft.title, client:a?.client ?? draft.client, draft, files,
+  const record = { kind:d.kind, ...time, title:a?.title ?? draft.title, client:a?.client ?? draft.client, draft,
     note:clean(d.note), done:clean(d.done), remaining:clean(d.remaining), due:clean(d.due,10),
     priority:priorities.includes(d.priority) ? d.priority : a?.priority || 'Normal', created:now(), originalStatus:a?.status };
   run('INSERT INTO activity_requests VALUES (?,?,?,?,?,?)', id, a?.id || null, u.id, recipient.id, 'Pendente', json(record));
+  if (d.files?.length) {
+    record.files=attachToRequest({id,appointment:a?.id},d.files);
+    run('UPDATE activity_requests SET data=? WHERE id=?',json(record),id);
+  }
   if (d.kind === 'Transferência') {
     run('INSERT INTO transfers VALUES (?)', id);
     persist(a.id,a.owner,a,{ ...details({},a),status:'Aguardando transferência' },a.version+1);
@@ -255,16 +276,61 @@ function send(u, d) {
   notify(recipient.id,d.kind + ' recebida de ' + u.name + ' · ' + record.title);
   return id;
 }
+function publishTeamTask(u,d) {
+  admin(u);
+  const draft=details(d);
+  required(draft.category==='task','A delegação geral está disponível para tarefas internas.');
+  required(!terminal(draft)&&!['Aguardando transferência','Transferido'].includes(draft.status),'Selecione um status aberto para a tarefa.');
+  const time=categoryStart(d);
+  const id=randomUUID();
+  const record={kind:teamDelegation,...time,title:draft.title,client:draft.client,draft,
+    due:clean(d.due,10),priority:draft.priority,created:now()};
+  run('INSERT INTO activity_requests VALUES (?,?,?,?,?,?)',id,null,u.id,null,'Pendente',json(record));
+  if (d.files?.length) {
+    record.files=attachToRequest({id},d.files);
+    run('UPDATE activity_requests SET data=? WHERE id=?',json(record),id);
+  }
+  const recipients=query("SELECT id FROM users WHERE id<>? AND json_extract(data,'$.active')=1",u.id);
+  for (const {id:recipient} of recipients) {
+    notify(recipient,u.name+' criou uma tarefa para a equipe · '+draft.title,'team-task:'+id);
+  }
+  return id;
+}
+function claimTeamTask(u,d) {
+  const row=one('SELECT * FROM activity_requests WHERE id=?',d.id);
+  if (!row) fail(404,'Tarefa indisponível.');
+  const r=requestRecord(row);
+  if (r.kind!==teamDelegation) fail(404,'Tarefa indisponível.');
+  if (r.sender===u.id) fail(403,'A tarefa está disponível para os outros colaboradores.');
+  if (r.recipient===u.id&&r.appointment) return r.appointment;
+  if (r.status!=='Pendente'||r.recipient) fail(409,'Outro colaborador já assumiu esta tarefa.',{claimed:true});
+  const time=schedule(r.start,r.end);
+  conflicts(u.id,time,d.confirm);
+  const id=randomUUID();
+  const dateOnly=time.start?'':r.draft.dateOnly||
+    new Intl.DateTimeFormat('sv-SE',{timeZone:config.timezone,dateStyle:'short'}).format(new Date());
+  const draft={...r.draft,dateOnly};
+  persist(id,u.id,time,draft,1);
+  moveRequestAttachments(r.id,id);
+  const decisions=[...(r.decisions||[]),{answer:'accept',actor:u.id,at:now()}];
+  run('UPDATE activity_requests SET appointment=?, recipient=?, status=?, data=? WHERE id=?',
+    id,u.id,'Aceita',json({...parse(row.data),draft,decisions}),r.id);
+  log(u,id,'Tarefa disponibilizada por '+user(r.sender).name+' e assumida por '+u.name+'.');
+  notify(r.sender,u.name+' assumiu a tarefa · '+r.title);
+  return id;
+}
 function reply(u,d) {
   const row = one('SELECT * FROM activity_requests WHERE id=?',d.id);
   if (!row) fail(404,'Solicitação indisponível.');
   const r = requestRecord(row);
+  if (r.kind===teamDelegation) fail(403,'Use a ação Assumir tarefa.');
   const needsSender = r.status === 'Horário sugerido';
   if (!['Pendente','Horário sugerido'].includes(r.status) || u.id !== (needsSender ? r.sender : r.recipient)) fail(403,'Esta solicitação não está disponível para resposta.');
   required(['accept','decline','propose'].includes(d.answer),'Resposta inválida.');
   const note = clean(d.note);
   const decision = { answer:d.answer, note, actor:u.id, at:now() };
   const next = { ...parse(row.data), decisions:[...(r.decisions || []), decision] };
+  if (d.files?.length) next.files=[...(r.files||[]),...attachToRequest(r,d.files)];
   const a = r.appointment && get(r.appointment);
   let state = 'Recusada', id = r.appointment;
   if (d.answer === 'propose') {
@@ -283,6 +349,7 @@ function reply(u,d) {
     if (r.kind === 'Atribuição') {
       id = randomUUID();
       persist(id,r.recipient,time,r.draft,1);
+      moveRequestAttachments(r.id,id);
       log(u,id,'Atividade atribuída por ' + user(r.sender).name + ' e aceita.' + (note ? ' ' + note : ''));
     } else if (r.kind === 'Transferência') {
       persist(id,r.recipient,time,{ ...details({},a), status:'Transferido', priority:r.priority, transferFrom:r.sender },a.version+1);
@@ -323,13 +390,17 @@ function closeRequests(u,a,reason,except = '',kind = '') {
 function requestNote(u,d) {
   const row=one('SELECT * FROM activity_requests WHERE id=? AND (sender=? OR recipient=?)',d.id,u.id,u.id);
   if (!row) fail(404,'Solicitação indisponível.');
-  const note=clean(d.note);
-  required(note,'Digite uma observação.');
   const r=requestRecord(row);
-  const data={ ...parse(row.data), decisions:[...(r.decisions || []),{ answer:'note',note,actor:u.id,at:now() }] };
+  const note=clean(d.note);
+  required(note||d.files?.length,'Digite uma observação ou anexe um arquivo.');
+  const files=attachToRequest(r,d.files);
+  required(note||files.length,'Digite uma observação ou anexe um arquivo.');
+  const data={ ...parse(row.data),files:[...(r.files||[]),...files],
+    decisions:[...(r.decisions || []),{ answer:'note',note,actor:u.id,at:now() }] };
   run('UPDATE activity_requests SET data=? WHERE id=?',json(data),r.id);
-  if (r.appointment) log(u,r.appointment,'Observação na solicitação: '+note);
-  notify(r.sender===u.id?r.recipient:r.sender,'Nova observação de '+u.name+' · '+r.title);
+  if (r.appointment) log(u,r.appointment,note?'Observação na solicitação: '+note:'Anexo adicionado à solicitação.');
+  const other=r.sender===u.id?r.recipient:r.sender;
+  if (other) notify(other,'Nova observação de '+u.name+' · '+r.title);
   return true;
 }
 function change(u,d) {
@@ -375,10 +446,20 @@ function state(u) {
     const hidden = settings(a.owner).private || a.category === 'personal';
     return [{ id:a.id, owner:a.owner, start:a.start, end:a.end, dateOnly:a.dateOnly, title:hidden ? 'Ocupado' : a.title, category:hidden ? 'personal' : a.category, status:hidden ? '' : a.status, participants:members(a.id), restricted:true }];
   });
+  const requests=query(`SELECT * FROM activity_requests WHERE sender=? OR recipient=?
+    OR (recipient IS NULL AND status='Pendente' AND json_extract(data,'$.kind')=?)
+    ORDER BY rowid DESC`,u.id,u.id,teamDelegation).map(row=>{
+      const r=requestRecord(row);
+      if (r.kind===teamDelegation&&!r.recipient&&r.sender!==u.id) {
+        r.draft={...r.draft};
+        delete r.draft.notes;
+      }
+      return r;
+    });
   return { me:u, settings:settings(u.id), users:roster.map(({ username, ...row }) => u.role === 'admin' ? { ...row,username } : row),
     accountRequests:u.role==='admin'?query('SELECT id,username,name,requested_at FROM account_requests ORDER BY requested_at'):[],
     categories:query('SELECT * FROM categories ORDER BY rowid').map(row => ({ id:row.id,...parse(row.data) })),
-    appointments, requests:query('SELECT * FROM activity_requests WHERE sender=? OR recipient=? ORDER BY rowid DESC',u.id,u.id).map(requestRecord),
+    appointments, requests,
     notifications:query('SELECT id,at,message,seen FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 100',u.id),
     history:query('SELECT * FROM activity_logs ORDER BY id DESC LIMIT 2000').filter(l => { const a = appointments.find(x => x.id === l.appointment); return a && !a.restricted; }).slice(0,300),
     statuses, taskStatuses:statuses, priorities };
@@ -414,6 +495,7 @@ function act(u,op) {
     case 'taskStatus':
     case 'appointmentStatus': return addAppointmentStatus(d.name);
     case 'send': return send(u,d);
+    case 'claimTask': return claimTeamTask(u,d);
     case 'reply': return reply(u,d);
     case 'requestNote': return requestNote(u,d);
     case 'seen': run('UPDATE notifications SET seen=1 WHERE user_id=?',u.id); return true;
@@ -616,11 +698,18 @@ const serve = async(req,res) => {
     }
     const attachment = /^\/api\/attachment\/([a-f0-9-]+)$/.exec(path);
     if (attachment && req.method === 'GET') {
-      const file = one('SELECT * FROM attachments WHERE id=?',attachment[1]);
+      const file = one('SELECT * FROM attachments WHERE id=?',attachment[1]) ||
+        one('SELECT * FROM request_attachments WHERE id=?',attachment[1]);
       if (!file) fail(404,'Anexo indisponível.');
-      const shared = query("SELECT * FROM activity_requests WHERE appointment=? AND recipient=? AND status IN ('Pendente','Horário sugerido')",file.appointment,u.id)
-        .map(requestRecord).some(r=>r.files?.some(f=>f.id===file.id));
-      if (!shared && !involved(get(file.appointment),u.id)) fail(404,'Anexo indisponível.');
+      if (file.request) {
+        const r=requestRecord(one('SELECT * FROM activity_requests WHERE id=?',file.request));
+        const visibleToTeam=r.kind===teamDelegation&&!r.recipient&&r.status==='Pendente';
+        if (!visibleToTeam&&r.sender!==u.id&&r.recipient!==u.id) fail(404,'Anexo indisponível.');
+      } else {
+        const shared = query("SELECT * FROM activity_requests WHERE appointment=? AND (sender=? OR recipient=?) AND status IN ('Pendente','Horário sugerido')",file.appointment,u.id,u.id)
+          .map(requestRecord).some(r=>r.files?.some(f=>f.id===file.id));
+        if (!shared && !involved(get(file.appointment),u.id)) fail(404,'Anexo indisponível.');
+      }
       res.writeHead(200,{ 'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16)) }); return res.end(file.content);
     }
     fail(404,'Endpoint desconhecido.');
