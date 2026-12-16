@@ -69,6 +69,20 @@ h1,h2,h3,p {margin:0}
 .nav-link[aria-current="page"]>svg {color:#b5ddff}
 .nav-link b,.alert-count {margin-left:auto;display:grid;place-items:center;min-width:23px;height:23px;padding:0 3px;border-radius:7px;background:var(--blue);color:white;font-size:.76rem}
 .sidebar .nav-link b {min-width:22px;height:20px;border-radius:6px;background:#d7ebff;color:#103c70;font-variant-numeric:tabular-nums}
+.nav-hint {
+  position:fixed;z-index:12;display:flex;align-items:flex-start;gap:10px;width:245px;
+  padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--text);
+  box-shadow:0 9px 27px #06163529;pointer-events:none;visibility:hidden;opacity:0;
+  transform:translateX(-7px) scale(.96);transform-origin:left center;
+  transition:opacity var(--motion-feedback) var(--motion-ease),transform var(--motion-feedback) var(--motion-ease),visibility var(--motion-feedback);
+}
+.nav-hint.visible {visibility:visible;opacity:1;transform:none;transition-delay:90ms,90ms,0ms}
+.nav-hint-icon {
+  display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:8px;
+  background:color-mix(in srgb,var(--blue) 13%,var(--surface));color:color-mix(in srgb,var(--blue) 75%,var(--text));
+}
+.nav-hint strong {display:block;font-size:.84rem}
+.nav-hint p {margin-top:2px;color:var(--muted);font-size:.77rem;line-height:1.35}
 .sidebar-bottom {
   position:relative;isolation:isolate;margin:auto calc(-1 * var(--sidebar-gutter)) -16px;
   display:grid;gap:10px;padding:4px var(--sidebar-gutter) 16px;

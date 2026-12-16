@@ -4,6 +4,10 @@ import { minutesAvailable } from './calendar-core.js';
 const root = document.querySelector('#root');
 const modal = document.querySelector('#dialog');
 const toasts = document.querySelector('#toasts');
+const navHint = document.createElement('div');
+navHint.className='nav-hint';
+navHint.setAttribute('aria-hidden','true');
+document.body.append(navHint);
 const storage = 'agenda-alldev:';
 const local = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(storage+key)) ?? fallback; } catch { return fallback; } },
@@ -20,8 +24,12 @@ let sidebarPreference=local.get('sidebar-compact',null);
 const sidebarIsCompact = () => sidebarPreference ?? compactSidebarViewport.matches;
 const sidebarSizeLabel = compact => compact?'Expandir barra lateral':'Recolher barra lateral';
 const pages = [
-  ['agenda','Minha Agenda','calendar'],['team','Agenda da Equipe','users'],['inbox','Caixa de Entrada','inbox'],
-  ['work','Atendimentos','headset'],['history','Histórico','history'],['settings','Configurações','settings'],
+  ['agenda','Minha Agenda','calendar','Organize seus atendimentos, reuniões e compromissos.'],
+  ['team','Agenda da Equipe','users','Consulte a disponibilidade e os horários da equipe.'],
+  ['inbox','Caixa de Entrada','inbox','Acompanhe solicitações, transferências e convites.'],
+  ['work','Atendimentos','headset','Gerencie seus atendimentos agendados e sem horário.'],
+  ['history','Histórico','history','Consulte o registro de alterações e o andamento dos atendimentos.'],
+  ['settings','Configurações','settings','Personalize sua agenda e administre o ambiente local.'],
 ];
 const weekday = new Intl.DateTimeFormat('pt-BR',{ weekday:'short' });
 const months = new Intl.DateTimeFormat('pt-BR',{ month:'long',year:'numeric' });
@@ -66,7 +74,6 @@ const options = (values,current) => values.map(value=>{
 }).join('');
 const people = (exclude='') => state.users.filter(u=>u.active && u.id!==exclude).map(u=>[u.id,u.name]);
 const own = () => state.me?.id;
-const routeName = () => pages.find(x=>x[0]===page)?.[1] || 'Minha Agenda';
 function motionTiming() {
   if (matchMedia('(prefers-reduced-motion:reduce)').matches) return null;
   const style=getComputedStyle(document.documentElement);
@@ -263,12 +270,13 @@ function navigation() {
   return '<aside id="sidebar" class="sidebar '+(sidebarOpen?'expanded':'')+'"><button class="brand" data-action="nav" data-id="agenda" aria-label="Agenda Alldev">'+
     '<span class="brand-icon">'+icon('calendar',27)+'</span><span><img alt="Alldev" src="/logo-branca.png"><small>Agenda</small></span></button>'+
     '<button class="sidebar-close" type="button" data-action="mobile" aria-label="Fechar menu">'+icon('close',18)+'</button>'+
-    '<nav aria-label="Menu principal">'+pages.map(([id,label,i])=>{
+    '<nav aria-label="Menu principal">'+pages.map(([id,label,i,description])=>{
       const count=id==='inbox'?badges:0;
       const accessibleLabel=label+(count?' ('+count+(count===1?' pendência)':' pendências)'):'');
       return '<button class="nav-link" type="button" data-action="nav"'+idAttr(id)+(page===id?' aria-current="page"':'')+
-        ' aria-label="'+esc(accessibleLabel)+'" title="'+esc(label)+'">'+(page===id?'<i class="nav-selection" aria-hidden="true"></i>':'')+
-        icon(i,20)+'<span>'+label+'</span>'+(count?'<b aria-hidden="true">'+count+'</b>':'')+'</button>';
+        ' aria-label="'+esc(accessibleLabel)+'" aria-describedby="nav-description-'+id+'">'+(page===id?'<i class="nav-selection" aria-hidden="true"></i>':'')+
+        icon(i,20)+'<span>'+label+'</span>'+(count?'<b aria-hidden="true">'+count+'</b>':'')+
+        '<span hidden id="nav-description-'+id+'">'+esc(description)+'</span></button>';
     }).join('')+'</nav>'+
     '<div class="sidebar-bottom" style="--wave-delay:'+waveDelay+'ms"><button class="profile" data-action="nav" data-id="settings" aria-label="Configurações de '+esc(u.name)+'"><span class="avatar">'+esc(initials(u.name))+'</span><span><strong>'+esc(u.name)+'</strong><small>'+(u.role==='admin'?'Administrador':'Colaborador')+'</small></span>'+icon('right',16)+'</button>'+
     '<button class="network" id="network" data-action="sync"></button><label class="presence"><span class="presence-dot" data-status="'+esc(state.settings.presence)+'"></span><select data-change="presence" aria-label="Disponibilidade">'+options(['Disponível','Ocupado','Ausente'],state.settings.presence)+'</select>'+icon('down',16)+'</label></div></aside>';
@@ -276,11 +284,11 @@ function navigation() {
 function header() {
   const now = new Date(), hr=now.getHours();
   const greet = hr<12?'Bom dia':hr<18?'Boa tarde':'Boa noite';
-  const descriptions = { team:'Consulte a disponibilidade e os horários da equipe.',inbox:'Acompanhe solicitações, transferências e convites.',work:'Gerencie seus atendimentos agendados e sem horário.',history:'Acompanhe as alterações e a continuidade dos atendimentos.',settings:'Personalize sua agenda e administre o ambiente local.' };
+  const [,title,,description]=pages.find(([id])=>id===page)||pages[0];
   const compact=sidebarIsCompact();
   return '<header class="topbar">'+iconButton('mobile','menu','Menu principal','aria-controls="sidebar" aria-expanded="'+sidebarOpen+'"')+
     iconButton('sidebar-size','sidebar',sidebarSizeLabel(compact),'aria-controls="sidebar" aria-expanded="'+!compact+'"')+'<div class="welcome"><h1>'+
-    esc(page==='agenda' ? greet+', '+state.me.name.split(' ')[0]+'!' : routeName())+(page==='agenda'?' <span class="wave" aria-hidden="true">👋</span>':'')+'</h1><p>'+esc(descriptions[page] || 'Organize seus atendimentos, reuniões e compromissos.')+'</p></div>'+
+    esc(page==='agenda' ? greet+', '+state.me.name.split(' ')[0]+'!' : title)+(page==='agenda'?' <span class="wave" aria-hidden="true">👋</span>':'')+'</h1><p>'+esc(description)+'</p></div>'+
     '<div class="header-actions"><button class="search-box" data-action="search">'+icon('search',19)+'<span>Buscar atendimentos, clientes ou compromissos…</span><kbd>Ctrl K</kbd></button>'+
     (state.connectionCode&&net==='Conectado'?'<button class="secondary connection-code" data-action="connection-code" title="Código do servidor" aria-label="Código do servidor">'+icon('network',18)+'<span>'+esc(state.connectionCode.match(/.{1,4}/g).join(' '))+'</span></button>':'')+
     '<button class="icon-btn bell" data-action="notifications" aria-label="Notificações" title="Notificações">'+icon('bell',22)+(state.notifications.some(n=>!n.seen)?'<i></i>':'')+'</button>'+
@@ -477,6 +485,7 @@ function setupView() {
     (register?button('login-view','Voltar para entrar','','inline auth-link'):button(connect?'retry':'connect',connect?'Tentar este servidor novamente':'Conectar a outro servidor','','inline auth-link'))+'</div></section></main>';
 }
 function render(animateSelector,timing) {
+  hideNavHint();
   document.documentElement.dataset.theme=state.settings.theme==='Escuro'?'dark':'light';
   if (!own()) {
     root.innerHTML=loginView?setupView():'<main class="initial"><div class="spinner"></div><p>Conectando à Agenda Alldev…</p></main>';
@@ -501,6 +510,7 @@ function toggleSidebar() {
   (sidebarOpen?sidebar.querySelector('[aria-current="page"]'):toggle).focus();
 }
 function updateSidebarSize() {
+  hideNavHint();
   const toggle=root.querySelector('.topbar [data-action="sidebar-size"]');
   if (!toggle) return;
   const compact=sidebarIsCompact();
@@ -510,6 +520,18 @@ function updateSidebarSize() {
   toggle.setAttribute('aria-expanded',String(!compact));
 }
 compactSidebarViewport.addEventListener('change',updateSidebarSize);
+function hideNavHint() {
+  navHint.classList.remove('visible');
+}
+function showNavHint(button) {
+  if (!sidebarIsCompact()||!matchMedia('(min-width:761px)').matches||modal.open) return;
+  const [,label,iconName,description]=pages.find(([id])=>id===button.dataset.id);
+  navHint.innerHTML='<span class="nav-hint-icon">'+icon(iconName,18)+'</span><div><strong>'+esc(label)+'</strong><p>'+esc(description)+'</p></div>';
+  const anchor=button.getBoundingClientRect();
+  navHint.style.left=Math.min(anchor.right+14,innerWidth-navHint.offsetWidth-8)+'px';
+  navHint.style.top=Math.max(8,Math.min(anchor.top+(anchor.height-navHint.offsetHeight)/2,innerHeight-navHint.offsetHeight-8))+'px';
+  navHint.classList.add('visible');
+}
 function inboxPage() {
   const categories=['Recebidas','Enviadas','Pendentes','Aceitas','Recusadas','Finalizadas'];
   const list=state.requests.filter(r=>inbox==='Recebidas'?r.recipient===own():inbox==='Enviadas'?r.sender===own():inbox==='Pendentes'?['Pendente','Horário sugerido'].includes(r.status):r.status===inbox.slice(0,-1));
@@ -1071,6 +1093,18 @@ async function submit(form) {
   render();
   if(newlyCompleted) showCompletion(newlyCompleted);
 }
+root.addEventListener('pointerover',event=>{
+  const button=event.target.closest('.nav-link');
+  if (event.pointerType==='mouse'&&button&&!button.contains(event.relatedTarget)) showNavHint(button);
+});
+root.addEventListener('pointerout',event=>{
+  const button=event.target.closest('.nav-link');
+  if (button&&!button.contains(event.relatedTarget)) hideNavHint();
+});
+root.addEventListener('focusin',event=>{
+  if (event.target.matches('.nav-link:focus-visible')) showNavHint(event.target);
+});
+root.addEventListener('focusout',event=>{ if (event.target.matches('.nav-link')) hideNavHint(); });
 document.addEventListener('click',event=>{
   const element=event.target.closest('[data-action]');
   if (!element) { if(!event.target.closest('.event-menu')){activeMenu?.remove();activeMenu=null;}return; }
@@ -1106,6 +1140,7 @@ document.addEventListener('change',event=>{
 document.addEventListener('keydown',event=>{
   if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&own()){ event.preventDefault();findModal();return; }
   if(event.key==='Escape'&&activeMenu){activeMenu.remove();activeMenu=null;return;}
+  if(event.key==='Escape'&&navHint.classList.contains('visible')){hideNavHint();return;}
   if(event.key==='Escape'&&sidebarOpen&&!modal.open&&matchMedia('(max-width:760px)').matches){
     event.preventDefault();toggleSidebar();return;
   }
@@ -1179,6 +1214,8 @@ function endResize(commit) {
 document.addEventListener('pointerup',()=>endResize(true));
 document.addEventListener('pointercancel',()=>endResize(false));
 window.addEventListener('online',()=>{ if (own())void refresh(); });
+window.addEventListener('resize',hideNavHint);
+window.addEventListener('scroll',hideNavHint,{capture:true,passive:true});
 window.addEventListener('focus',()=>{ if (own())void refresh(); });
 async function boot() {
   try {
