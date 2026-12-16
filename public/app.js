@@ -12,6 +12,8 @@ const storage = 'agenda-alldev:';
 const kanbanDragType = 'application/x-agenda-alldev-appointment';
 const imageExtensions = {'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif','image/bmp':'bmp'};
 const teamDelegation = 'Delegação geral';
+const teamOwner = 'team-delegation';
+const teamTaskStatus = status => !['Concluído','Cancelado','Transferido','Aguardando transferência'].includes(status);
 const everyCollaborator = 'all';
 const local = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(storage+key)) ?? fallback; } catch { return fallback; } },
@@ -697,34 +699,62 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,deleg
   const value=saved ? {...saved,...(Object.hasOwn(saved,'end') ? {} : scheduleValues(saved))} :
     isNew ? { ...a,title:duplicate?a.title+' (cópia)':a.title,start:delegation?'':start||suggested()[0],end:'' } : a;
   const recipients=assignment?people(own()):people();
+  const defaultOwner=assignment?recipients[0]?.[0]:own();
+  const allowTeam=isNew&&!delegation&&state.me.role==='admin';
+  if (allowTeam) recipients.push([teamOwner,'Toda a equipe — primeiro a assumir']);
   const type=value.category||'service';
-  const availableStatuses=statusOptions(editing?a.status:'').filter(status=>!delegation||!['Concluído','Cancelado','Transferido'].includes(status));
+  const availableStatuses=statusOptions(editing?a.status:'').filter(status=>!delegation||teamTaskStatus(status));
+  const submitLabel=assignment?'Enviar solicitação':'Salvar compromisso';
   openModal(delegation?'Delegar tarefa à equipe':editing?'Editar compromisso':assignment?'Atribuir atividade':duplicate?'Duplicar compromisso':'Novo agendamento',
     (delegation?'<p class="modal-lead">A tarefa entra na agenda da primeira pessoa que assumir. Sem data marcada, aparece no dia do aceite.</p>':'')+
-    '<form data-form="appointment" class="form-grid" data-id="'+esc(editing?a.id:'')+'" data-version="'+esc(editing?a.version:'')+'" data-delegation="'+delegation+'">'+
+    '<form data-form="appointment" class="form-grid" data-id="'+esc(editing?a.id:'')+'" data-version="'+esc(editing?a.version:'')+
+    '" data-delegation="'+delegation+'" data-default-owner="'+esc(defaultOwner)+'" data-submit-label="'+esc(submitLabel)+'">'+
     '<div class="full">'+textField('title','Título',value.title,'placeholder="Ex. Atendimento ao cliente" autofocus maxlength="180" required')+'</div>'+
-    (delegation?'<input type="hidden" name="category" value="task">':selectField('category','Tipo',state.categories.map(c=>[c.id,c.name]),type))+
+    (delegation?'<input type="hidden" name="category" value="task">':selectField('category','Tipo',state.categories.map(c=>[c.id,c.name]),type,'data-change="appointment-category"'))+
     textField('client','Cliente ou empresa',value.client,'maxlength="180"')+
     scheduleFields(value.start,value.end)+
     '<div class="full schedule-help">'+button('suggest','Sugerir horário livre','clock','inline')+'<label class="check-label"><input name="unscheduled" type="checkbox" data-change="unscheduled"'+checked(!value.start&&!value.end)+'> Sem horário definido</label></div>'+
     '<div class="full date-only-field" hidden>'+textField('dateOnly','Data (opcional)',value.dateOnly,'type="date" disabled')+'</div>'+
     (delegation?'<div class="form-static"><span>Destinatários</span><strong>Toda a equipe</strong></div>':editing?'<div class="form-static"><span>Responsável</span><strong>'+esc(person(a.owner))+'</strong></div>':
-      selectField('owner','Responsável',recipients,value.owner&&recipients.some(([id])=>id===value.owner)?value.owner:assignment?recipients[0]?.[0]:own(),'required'))+
+      selectField('owner','Responsável',recipients,value.owner&&recipients.some(([id])=>id===value.owner)?value.owner:defaultOwner,
+        'required data-change="appointment-owner"'))+
     selectField('status','Status',availableStatuses,availableStatuses.includes(value.status)?value.status:'Agendado')+
+    (allowTeam?'<p class="full subtle" data-team-destination hidden>A primeira pessoa que assumir recebe esta tarefa na própria agenda.</p>':'')+
     '<details class="full optional"><summary>Observações, anexos e outros detalhes</summary><div class="form-grid">'+
     selectField('priority','Prioridade',state.priorities,value.priority||'Normal')+
     textField('reminder','Lembrete (min antes)',value.reminder||0,'type="number" min="0" max="10080"')+
     textarea('description','Descrição',value.description)+textarea('notes','Observações internas',value.notes)+
     (editing?textarea('log','Adicionar ao histórico'):'')+
-    (delegation?'<p class="full subtle">Os anexos ficam disponíveis para a equipe enquanto a tarefa está aberta.</p>':'')+
+    (allowTeam||delegation?'<p class="full subtle" data-team-attachments'+(delegation?'':' hidden')+'>Os anexos ficam disponíveis para a equipe enquanto a tarefa está aberta.</p>':'')+
     filesField+
     (isNew?textField('due','Prazo da atividade atribuída',value.due,'type="date"'):'')+
     (isNew&&!assignment&&!delegation?'<label>Repetir<select name="step">'+options([['0','Não repetir'],['1','Diariamente'],['7','Semanalmente'],['14','A cada duas semanas']],value.step||'0')+'</select></label>'+textField('count','Total de ocorrências',value.count||2,'type="number" min="2" max="24"'):'')+
     '</div></details>'+
-    endForm(delegation?'Publicar para a equipe':assignment?'Enviar solicitação':'Salvar compromisso')+'</form>','drawer');
+    endForm(delegation?'Publicar para a equipe':submitLabel)+'</form>','drawer');
   draftKey=key || undefined;
   const form=modal.querySelector('form');
   setUnscheduled(form,form.elements.unscheduled.checked);
+  updateAppointmentDestination(form);
+}
+function updateAppointmentDestination(form,categoryChanged=false) {
+  const hint=form.querySelector('[data-team-destination]');
+  if (!hint) return;
+  const {owner,category,status,step,count}=form.elements;
+  if (categoryChanged&&category.value!=='task'&&owner.value===teamOwner) {
+    owner.value=form.dataset.previousOwner||form.dataset.defaultOwner;
+  }
+  const delegates=owner.value===teamOwner;
+  if (delegates) category.value='task';
+  else if (owner.value) form.dataset.previousOwner=owner.value;
+  for (const option of status.options) option.disabled=delegates&&!teamTaskStatus(option.value);
+  if (status.selectedOptions[0]?.disabled) status.value='Agendado';
+  for (const input of [step,count].filter(Boolean)) {
+    input.disabled=delegates;
+    input.closest('label').hidden=delegates;
+  }
+  hint.hidden=!delegates;
+  form.querySelector('[data-team-attachments]').hidden=!delegates;
+  form.querySelector('button[type="submit"]').textContent=delegates?'Publicar para a equipe':form.dataset.submitLabel;
 }
 function setUnscheduled(form,value) {
   for (const k of ['start','endDate','endTime']) form.elements[k].disabled=value;
@@ -1199,10 +1229,12 @@ async function submit(form) {
       await operation('edit',d,{ offline:true,confirmable:true });
       if (completedNow) newlyCompleted=appointments().find(item=>item.id===d.id);
       if (!newlyCompleted) announce('Compromisso atualizado.');
-    } else if (form.dataset.delegation==='true') {
+    } else if (form.dataset.delegation==='true'||d.owner===teamOwner) {
       await operation('send',{...d,kind:teamDelegation});
       inbox='Enviadas';
-      announce('Tarefa publicada para a equipe.');
+      announce('Tarefa publicada para a equipe.','ok',page==='inbox'?undefined:{
+        label:'Ver enviadas',run:()=>{page='inbox';render('.page-surface');},
+      });
     } else if (d.owner!==own()) {
       await operation('send',{ ...d,kind:'Atribuição',recipient:d.owner });
       announce('Atividade enviada para '+person(d.owner)+'.');
@@ -1276,16 +1308,23 @@ document.addEventListener('submit',event=>{
     if(output){output.textContent=error.message;output.hidden=false;}else announce(error.message,'error');
   }).finally(()=>{delete form.dataset.busy;if(submitButton)submitButton.disabled=false;});
 });
+function saveAppointmentDraft(form) {
+  if(draftKey&&form?.dataset.form==='appointment'){
+    const data=Object.fromEntries(new FormData(form));delete data.files;try{local.set(draftKey,data);}catch{}
+  }
+}
 document.addEventListener('input',event=>{
   const el=event.target;
   if(el.id==='search-input')searchResult(el.value);
-  if(draftKey&&el.form?.dataset.form==='appointment'){
-    const data=Object.fromEntries(new FormData(el.form));delete data.files;try{local.set(draftKey,data);}catch{}
-  }
+  saveAppointmentDraft(el.form);
 });
 document.addEventListener('change',event=>{
   const el=event.target;
   if(el.dataset.change==='files')renderFileQueue(el);
+  if(['appointment-owner','appointment-category'].includes(el.dataset.change)){
+    updateAppointmentDestination(el.form,el.dataset.change==='appointment-category');
+    saveAppointmentDraft(el.form);
+  }
   if(el.dataset.change==='presence')void operation('settings',{presence:el.value}).catch(error=>announce(error.message,'error'));
   if(el.dataset.change==='team'){team=el.value;render('.calendar-content');}
   if(el.dataset.change==='compare'){compare=el.checked;render('.calendar-content');}

@@ -28,7 +28,7 @@ No seletor **Colaborador**, escolha **Toda a equipe** para ver os horários do d
 
 Na Caixa de Entrada, abra uma solicitação e selecione **Aceitar**, **Recusar** ou **Sugerir outro horário**. A opção de sugerir devolve o horário ao remetente para confirmação. O aceite confirma apenas quando o servidor valida a ação. Ao concluir um atendimento recebido, a Agenda avisa os envolvidos. Use **Histórico** ou abra o compromisso para consultar a sequência de alterações.
 
-Administradores podem clicar em **Caixa de Entrada → Delegar à equipe** para publicar uma tarefa aberta. Os demais colaboradores e administradores ativos recebem uma notificação com o nome de quem publicou e o título da tarefa. Em **Disponíveis**, a primeira pessoa que clicar em **Assumir tarefa** fica com ela na agenda. Sem data e hora definidas, a tarefa aparece no dia em que for assumida, na faixa **Sem horário**. O administrador pode acompanhar quem assumiu em **Enviadas**.
+Administradores podem publicar uma tarefa aberta de duas formas. Em **Novo agendamento**, selecione **Toda a equipe — primeiro a assumir** no campo **Responsável**. Na **Caixa de Entrada**, use **Delegar à equipe**. Os demais colaboradores e administradores ativos recebem uma notificação com o nome de quem publicou e o título da tarefa. Em **Disponíveis**, a primeira pessoa que clicar em **Assumir tarefa** fica com ela na agenda. Sem data e hora definidas, a tarefa aparece no dia em que for assumida, na faixa **Sem horário**. O administrador pode acompanhar quem assumiu em **Enviadas**.
 
 Em **Adicionar observação**, você pode anexar arquivos e colar imagens. Os anexos enviados com uma tarefa de equipe ficam visíveis para quem pode assumi-la e acompanham a tarefa quando ela entra na Agenda.
 
