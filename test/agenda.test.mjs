@@ -254,26 +254,36 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     await fellipe.action('settings',{private:false});
   });
 
-  await t.test('a empresa guarda vários códigos AnyDesk sem duplicar formatações',async()=>{
+  await t.test('agendamentos cadastram a empresa e compartilham os códigos AnyDesk com todos',async()=>{
     const common={category:'task',title:'Acesso da loja',client:'Padaria Aurora'};
     const first=await fellipe.action('create',{...common,anydesk:'123 456 789'});
     await fellipe.action('create',{...common,client:'  PADARIA  AURORA ',anydesk:'123456789'});
     await fellipe.action('edit',{id:first,version:1,anydesk:'loja@ad'});
     const codes=state=>state.companyAccess.filter(entry=>entry.companyKey==='padaria aurora').map(entry=>entry.code).sort();
     assert.deepEqual(codes(await fellipe.ok('state')),['123 456 789','loja@ad']);
-    assert.deepEqual(codes(await joao.ok('state')),[]);
+    assert.deepEqual(codes(await joao.ok('state')),['123 456 789','loja@ad']);
+    const registered=(await joao.ok('state')).customers.find(item=>item.name==='Padaria Aurora');
+    assert.ok(registered);
+    assert.equal(registered.contact,'');
+    await fellipe.action('create',{...common,client:'Cliente sem código'});
+    assert.ok((await joao.ok('state')).customers.some(item=>item.name==='Cliente sem código'));
     const request=await fellipe.action('send',{...common,kind:'Atribuição',recipient:member.id,anydesk:'loja@ad'});
     await joao.action('reply',{id:request,answer:'accept'});
-    assert.deepEqual(codes(await joao.ok('state')),['loja@ad']);
-    const customer=await fellipe.action('customer',{name:'Padaria Aurora',contact:'Ana',codes:'balcao@ad'});
+    assert.deepEqual(codes(await joao.ok('state')),['123 456 789','loja@ad']);
+    const customer=await fellipe.action('customer',{id:registered.id,version:registered.version,name:registered.name,contact:'Ana',codes:'balcao@ad'});
     assert.equal((await joao.ok('state')).customers.find(item=>item.id===customer).contact,'Ana');
     assert.equal((await joao.operation('customer',{name:'PADARIA AURORA'})).status,409);
-    await fellipe.action('customer',{id:customer,version:1,name:'Aurora Alimentos',contact:'Ana'});
+    await fellipe.action('customer',{id:customer,version:2,name:'Aurora Alimentos',contact:'Ana'});
     const renamed=await fellipe.ok('state');
     assert.ok(renamed.customers.find(item=>item.id===customer).keys.includes('padaria aurora'));
     assert.deepEqual(renamed.companyAccess.filter(entry=>entry.companyKey==='aurora alimentos').map(entry=>entry.code).sort(),
       ['123 456 789','balcao@ad','loja@ad']);
-    assert.deepEqual((await joao.ok('state')).companyAccess.filter(entry=>entry.companyKey==='aurora alimentos').map(entry=>entry.code),['loja@ad']);
+    assert.deepEqual((await joao.ok('state')).companyAccess.filter(entry=>entry.companyKey==='aurora alimentos').map(entry=>entry.code).sort(),
+      ['123 456 789','balcao@ad','loja@ad']);
+    await fellipe.action('user',{name:'Consulta restrita',username:'restrita',password:pass,role:'member',teamAccess:false});
+    const restricted=client(server.origin);
+    await restricted.login('restrita');
+    assert.ok((await restricted.ok('state')).companyAccess.some(entry=>entry.companyKey==='aurora alimentos'));
   });
 
   await t.test('atribuição com aceite e entrega em tempo real',async()=>{

@@ -188,6 +188,8 @@ try{
   console.log('✓ Um clique copia o AnyDesk e a empresa oferece os códigos já vinculados');
 
   await click('[data-action="nav"][data-id="customers"]');
+  const autoCustomer=page.locator('.customer-row').filter({hasText:'Empresa Horizonte'});
+  await autoCustomer.getByRole('button',{name:'Copiar código AnyDesk 123 456 789'}).waitFor();
   await page.getByRole('button',{name:'Novo cliente'}).click();
   await fill({name:'Mercado Aurora',contact:'Ana',phone:'(11) 5555-0100',email:'contato@example.com',codes:'caixa@ad\nretaguarda@ad'});
   await submit();
@@ -233,6 +235,8 @@ try{
     await panel.getByRole('button',{name:'Assumir tarefa'}).click();
     await until(async()=>Boolean((await call('state',undefined,peer.cookie)).body.appointments.find(a=>a.title==='Revisar imagem'&&a.owner===joao)),'A tarefa não entrou na agenda pelo clique na notificação.');
     console.log('✓ Notificação abre a tarefa, mostra a imagem e permite assumir nos detalhes');
+    await coworker.locator('[data-action="nav"][data-id="customers"]').click();
+    await coworker.locator('.customer-row').filter({hasText:'Empresa Horizonte'}).getByRole('button',{name:'Copiar código AnyDesk 123 456 789'}).waitFor();
 
     await make('settings',{days:[1,2,3,4,5,6],saturdayEnd:'16:00',lunchStart:'12:00',lunchEnd:'13:00'});
     await call('operation',{id:randomUUID(),type:'settings',data:{days:[1,2,3,4,5,6],saturdayEnd:'14:00',lunchStart:'11:00',lunchEnd:'12:00'}},peer.cookie);
