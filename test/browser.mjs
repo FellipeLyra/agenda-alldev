@@ -304,17 +304,49 @@ try{
   } finally { await coworker.close(); }
 
   const archivedCard=(await make('create',{title:'Cartão concluído para limpar',category:'task',status:'Concluído',dateOnly:'2030-01-08'})).body.result;
-  await make('create',{title:'Cartão ainda aberto',category:'task'});
+  const openCard=(await make('create',{title:'Cartão ainda aberto',category:'task'})).body.result;
+  await make('appointmentStatus',{name:'Revisão visual'});
   await click('[data-action="nav"][data-id="kanban"]');
   const completedColumn=page.locator('[data-kanban-status="Concluído"]');
   await completedColumn.getByText('Cartão concluído para limpar',{exact:true}).waitFor();
+  const board=page.getByRole('region',{name:'Quadro de agendamentos'});
+  const scheduledColumn=board.locator('[data-kanban-status="Agendado"]');
+  const colorPicker=board.getByLabel('Alterar cor do indicador de Revisão visual');
+  await colorPicker.fill('#a04084');
+  await colorPicker.blur();
+  assert.equal(await board.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
+  assert.equal(await scheduledColumn.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(247, 248, 250)');
+  assert.equal(await scheduledColumn.evaluate(el=>getComputedStyle(el).borderColor),'rgb(229, 231, 235)');
+  assert.equal(await scheduledColumn.locator('h2').evaluate(el=>getComputedStyle(el).color),'rgb(30, 41, 59)');
+  assert.equal(await scheduledColumn.locator('.pill').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(233, 237, 242)');
+  for (const [status,color] of [['Agendado','neutral'],['Em andamento','blue'],['Aguardando retorno','amber'],['Concluído','green']]) {
+    assert.equal(await board.locator('[data-kanban-status="'+status+'"] .kanban-status-indicator').getAttribute('data-color'),color);
+  }
+  const target=board.locator('[data-kanban-status="Em andamento"]');
+  const drag=await page.evaluateHandle(id=>{
+    const data=new DataTransfer();
+    data.setData('application/x-agenda-alldev-appointment',id);
+    return data;
+  },openCard);
+  await target.dispatchEvent('dragover',{dataTransfer:drag});
+  assert.match(await target.getAttribute('class'),/drop-ready/);
+  await target.dispatchEvent('drop',{dataTransfer:drag});
+  await drag.dispose();
+  await target.getByText('Cartão ainda aberto',{exact:true}).waitFor();
+  await make('settings',{theme:'Escuro'});
+  await page.locator('html[data-theme="dark"]').waitFor();
+  assert.notEqual(await scheduledColumn.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(247, 248, 250)');
+  await make('settings',{theme:'Claro'});
+  await page.locator('html[data-theme="light"]').waitFor();
+  console.log('✓ Kanban neutro nos dois temas, com indicador configurável e arraste funcional');
   assert.equal(await page.getByRole('button',{name:'Limpar tudo',exact:true}).count(),1);
   await completedColumn.getByRole('button',{name:'Limpar tudo',exact:true}).click();
   await completedColumn.getByText('Nenhum agendamento',{exact:true}).waitFor();
-  await page.locator('[data-kanban-status="Agendado"]').getByText('Cartão ainda aberto',{exact:true}).waitFor();
+  await target.getByText('Cartão ainda aberto',{exact:true}).waitFor();
   await page.reload();
   await click('[data-action="nav"][data-id="kanban"]');
   await completedColumn.getByText('Nenhum agendamento',{exact:true}).waitFor();
+  assert.equal(await colorPicker.inputValue(),'#a04084');
   assert.equal((await call('state',undefined,auth.cookie)).body.appointments.find(a=>a.id===archivedCard).status,'Concluído');
   await click('[data-action="nav"][data-id="agenda"]');
   console.log('✓ Limpar tudo atua apenas na coluna Concluído e preserva os registros');

@@ -293,23 +293,44 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .page-surface {margin-top:2px;min-height:calc(100dvh - 105px)}
 .page-tools,.settings-title {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:13px}
 .page-tools h2,.settings-card h2 {font-size:1.06rem}
+.kanban-surface {
+  --kanban-bg:#ffffff;--kanban-column-bg:#f7f8fa;--kanban-column-line:#e5e7eb;
+  --kanban-heading:#1e293b;--kanban-counter:#e9edf2;
+  --kanban-status-neutral:#737373;--kanban-status-blue:#2563eb;
+  --kanban-status-amber:#b45309;--kanban-status-green:#16834e;
+  background:var(--kanban-bg);border-color:var(--kanban-column-line);box-shadow:none;
+}
+:root[data-theme="dark"] .kanban-surface {
+  --kanban-bg:var(--surface);
+  --kanban-column-bg:color-mix(in srgb,var(--surface) 60%,#303030);
+  --kanban-column-line:color-mix(in srgb,var(--line) 70%,#424242);
+  --kanban-heading:var(--text);--kanban-counter:var(--soft);
+  --kanban-status-neutral:var(--muted);--kanban-status-blue:var(--focus);
+  --kanban-status-amber:#f6b74b;--kanban-status-green:var(--success);
+}
 .kanban-board {
   --kanban-column-min:176px;
   display:flex;flex-wrap:wrap;gap:12px;align-items:stretch;
-  min-height:420px;padding:2px 2px 12px;
+  min-height:420px;padding:2px 2px 12px;background:var(--kanban-bg);
 }
 .kanban-column {
   display:flex;flex-direction:column;flex:1 1 var(--kanban-column-min);gap:9px;
   min-width:min(100%,var(--kanban-column-min));min-height:148px;
-  padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--soft);
+  padding:10px;border:1px solid var(--kanban-column-line);border-radius:12px;background:var(--kanban-column-bg);
   transition:border-color var(--motion-feedback) var(--motion-ease),background-color var(--motion-feedback) var(--motion-ease);
 }
-.kanban-column>h2 {display:flex;gap:7px;align-items:center;min-height:30px;padding:0 2px;font-size:.91rem;overflow-wrap:anywhere}
-.kanban-column>h2 .pill {margin-inline-start:auto;background:var(--surface);font-variant-numeric:tabular-nums}
-.kanban-column.completed>h2 svg {color:var(--success)}
+.kanban-column>h2 {display:flex;gap:7px;align-items:center;min-height:30px;padding:0 2px;font-size:.91rem;overflow-wrap:anywhere;color:var(--kanban-heading)}
+.kanban-column>h2 .pill {margin-inline-start:auto;background:var(--kanban-counter);font-variant-numeric:tabular-nums}
+.kanban-status-indicator {position:relative;display:grid;place-items:center;flex:none;width:12px;height:16px}
+.kanban-status-indicator::before {content:"";width:8px;height:8px;border-radius:50%;background:var(--kanban-status-color,var(--kanban-status-neutral))}
+.kanban-status-indicator[data-color="blue"] {--kanban-status-color:var(--kanban-status-blue)}
+.kanban-status-indicator[data-color="amber"] {--kanban-status-color:var(--kanban-status-amber)}
+.kanban-status-indicator[data-color="green"] {--kanban-status-color:var(--kanban-status-green)}
+.kanban-status-indicator input {position:absolute;inset:-3px;width:18px;height:22px;opacity:0;padding:0;cursor:pointer}
+.kanban-status-indicator.customizable:focus-within {outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}
 .kanban-clear {align-self:flex-start;min-height:30px;padding:4px 9px;font-size:.75rem}
-.kanban-column.drop-ready {border-color:var(--blue);background:color-mix(in srgb,var(--blue) 8%,var(--surface))}
-.kanban-empty {border:1px dashed var(--line);border-radius:9px;padding:12px;text-align:center;color:var(--muted);font-size:.82rem}
+.kanban-column.drop-ready {border-color:color-mix(in srgb,var(--focus) 32%,var(--kanban-column-line));background:color-mix(in srgb,var(--focus) 5%,var(--kanban-column-bg))}
+.kanban-empty {border:1px dashed var(--kanban-column-line);border-radius:9px;padding:12px;text-align:center;color:var(--muted);font-size:.82rem}
 .kanban-card {
   display:grid;gap:7px;min-width:0;padding:10px;border:1px solid var(--line);border-inline-start:4px solid var(--category-color);
   border-radius:9px;background:color-mix(in srgb,var(--category-color) 6%,var(--surface));box-shadow:var(--shadow);

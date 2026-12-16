@@ -239,7 +239,7 @@ async function refresh() {
         state=empty; lastNotice=undefined; loginView='login'; net='Conectado';
       } else { announce(error.message,'error'); }
     }
-    if (!resize && !document.querySelector('.event-card.dragging,.kanban-card.dragging') && !document.activeElement?.matches('#root form input, #root form select, #root form textarea')) {
+    if (!resize && !document.querySelector('.event-card.dragging,.kanban-card.dragging') && !document.activeElement?.matches('#root form input, #root form select, #root form textarea, .kanban-status-indicator input')) {
       const target=own()?'.app-main > :is(.workspace,.page-surface)':'.auth-card';
       render(wasSignedIn!==Boolean(own())?target:undefined);
     }
@@ -604,7 +604,7 @@ function render(animateSelector,timing) {
   const teamScroll=wholeTeam()?root.querySelector('.team-overview')?.parentElement.scrollLeft:0;
   root.innerHTML='<div class="app-shell'+(sidebarIsCompact()?' sidebar-compact':'')+'">'+navigation()+'<div class="sidebar-scrim" aria-hidden="true" data-action="mobile"></div><main class="app-main">'+header()+
     (agenda?'<div class="workspace '+(panel?'with-panel':'')+'">'+agendaMain(all)+(panel?rightPanel(all):'')+'</div>':
-      '<section class="page-surface">'+(page==='inbox'?inboxPage():page==='kanban'?kanbanPage(all):page==='work'?workPage(all):page==='customers'?customersPage():page==='history'?historyPage(all):settingsPage())+'</section>')+'</main></div>';
+      '<section class="page-surface'+(page==='kanban'?' kanban-surface':'')+'">'+(page==='inbox'?inboxPage():page==='kanban'?kanbanPage(all):page==='work'?workPage(all):page==='customers'?customersPage():page==='history'?historyPage(all):settingsPage())+'</section>')+'</main></div>';
   if (teamScroll) {
     const timeline=root.querySelector('.team-overview');
     if (timeline) timeline.parentElement.scrollLeft=teamScroll;
@@ -657,8 +657,23 @@ function statusControl(a,label) {
   return '<select data-change="appointment-status"'+idAttr(a.id)+' aria-label="'+esc(label)+'">'+
     options(statusOptions(a.status),a.status)+'</select>';
 }
+const kanbanFixedColors=new Map([
+  ['Agendado','neutral'],['Em andamento','blue'],['Aguardando retorno','amber'],['Concluído','green'],
+  ['Aguardando transferência','neutral'],['Transferido','neutral'],['Cancelado','neutral'],
+]);
+const kanbanColorsKey = () => 'kanban-colors:'+own();
+function kanbanIndicator(status,colors) {
+  const fixed=kanbanFixedColors.get(status);
+  if (fixed) return '<span class="kanban-status-indicator" data-color="'+fixed+'" aria-hidden="true"></span>';
+  const stored=colors[status];
+  const color=/^#[0-9a-f]{6}$/i.test(stored)?stored:'#737373';
+  const label=esc('Alterar cor do indicador de '+status);
+  return '<span class="kanban-status-indicator customizable" style="--kanban-status-color:'+color+'"><input type="color" value="'+color+
+    '" data-change="kanban-indicator" data-status="'+esc(status)+'" aria-label="'+label+'" title="'+label+'"></span>';
+}
 function kanbanPage(all) {
   const groups=new Map();
+  const colors=local.get(kanbanColorsKey(),{});
   const archived=new Set(state.kanbanArchived||[]);
   for (const appointment of taskSet(own(),all)) {
     if (completed(appointment)&&archived.has(appointment.id)) continue;
@@ -673,7 +688,7 @@ function kanbanPage(all) {
       const cards=groups.get(status) || [];
       const done=status==='Concluído';
       return '<section class="kanban-column'+(done?' completed':'')+'"'+(status==='Aguardando transferência'?'':' data-kanban-status="'+esc(status)+'"')+'>'+
-        '<h2>'+(done?icon('check',17):'')+'<span>'+esc(status)+'</span><span class="pill">'+cards.length+'</span></h2>'+
+        '<h2>'+kanbanIndicator(status,colors)+'<span>'+esc(status)+'</span><span class="pill">'+cards.length+'</span></h2>'+
         (done?button('archive-completed-kanban','Limpar tudo','','secondary kanban-clear',!cards.length||net==='Offline'?'disabled':''):'')+
         (cards.length?cards.map(a=>{
           const c=category(a.category), movable=canChangeStatus(a);
@@ -1552,6 +1567,7 @@ function saveAppointmentDraft(form) {
 }
 document.addEventListener('input',event=>{
   const el=event.target;
+  if(el.dataset.change==='kanban-indicator') el.parentElement.style.setProperty('--kanban-status-color',el.value);
   if (['start','endDate','endTime'].includes(el.name)) validateScheduleFields(el.form);
   if(el.id==='search-input')searchResult(el.value);
   if(el.id==='customer-search') {
@@ -1577,6 +1593,11 @@ document.addEventListener('input',event=>{
 });
 document.addEventListener('change',event=>{
   const el=event.target;
+  if(el.dataset.change==='kanban-indicator'){
+    const key=kanbanColorsKey();
+    local.set(key,{...local.get(key,{}),[el.dataset.status]:el.value});
+    el.parentElement.style.setProperty('--kanban-status-color',el.value);
+  }
   if (['start','endDate','endTime'].includes(el.name)) validateScheduleFields(el.form);
   if(el.dataset.change==='saved-anydesk'&&el.value){
     el.form.elements.anydesk.value=el.value;

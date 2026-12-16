@@ -51,6 +51,8 @@ Em **Configurações**, cada pessoa ajusta a jornada, os dias úteis, o almoço,
 
 ## Kanban
 
+Nas colunas personalizadas, clique no ponto ao lado do título para escolher a cor do indicador. A escolha é salva neste navegador para a sua conta.
+
 Use **Limpar tudo** na coluna **Concluído** para retirar os cartões concluídos do seu quadro. As atividades continuam na Agenda e no Histórico. Se uma delas for reaberta e concluída novamente, o cartão volta ao quadro.
 
 Abra **Kanban** na barra lateral para ver seus agendamentos agrupados por status. Os cartões usam as cores e os nomes das categorias da Agenda. O quadro inclui os agendamentos pelos quais você responde e aqueles dos quais participa. O responsável pode arrastar o cartão para outra coluna ou escolher o status no próprio cartão. Na Agenda, abra o agendamento e use **Alterar status**. As duas telas usam o mesmo registro e a mudança aparece no histórico.
