@@ -15,6 +15,10 @@ let state = empty, net = 'Carregando', stream, polling, loginView = '', registra
 let date = new Date(), mini = new Date(), team = '', compare = false, hideSide = false, inbox = 'Recebidas';
 let filter = {}, sidebarOpen = false, lastNotice, refreshing, syncing = false, activeMenu, resize, clockDay;
 let queue = [], draftKey, modalMotion;
+const compactSidebarViewport=matchMedia('(min-width:761px) and (max-width:1000px)');
+let sidebarPreference=local.get('sidebar-compact',null);
+const sidebarIsCompact = () => sidebarPreference ?? compactSidebarViewport.matches;
+const sidebarSizeLabel = compact => compact?'Expandir barra lateral':'Recolher barra lateral';
 const pages = [
   ['agenda','Minha Agenda','calendar'],['team','Agenda da Equipe','users'],['inbox','Caixa de Entrada','inbox'],
   ['work','Atendimentos','headset'],['history','Histórico','history'],['settings','Configurações','settings'],
@@ -248,6 +252,8 @@ function renderConnection() {
   if (!node) return;
   const label = syncing ? 'Sincronizando' : queue.some(x=>x.error) ? 'Conflito de sincronização' : net==='Offline' ? 'Offline' : queue.length ? 'Alterações pendentes' : 'Conectado';
   node.className = 'network '+(label==='Conectado'?'online':'degraded');
+  node.title=label;
+  node.setAttribute('aria-label',label);
   node.innerHTML = icon('network',16)+'<span>'+label+'</span>'+(label==='Conectado'?' <small>Rede local</small>':queue.length?' <small>'+queue.length+'</small>':'');
 }
 function navigation() {
@@ -271,7 +277,9 @@ function header() {
   const now = new Date(), hr=now.getHours();
   const greet = hr<12?'Bom dia':hr<18?'Boa tarde':'Boa noite';
   const descriptions = { team:'Consulte a disponibilidade e os horários da equipe.',inbox:'Acompanhe solicitações, transferências e convites.',work:'Gerencie seus atendimentos agendados e sem horário.',history:'Acompanhe as alterações e a continuidade dos atendimentos.',settings:'Personalize sua agenda e administre o ambiente local.' };
-  return '<header class="topbar">'+iconButton('mobile','menu','Menu principal','aria-controls="sidebar" aria-expanded="'+sidebarOpen+'"')+'<div class="welcome"><h1>'+
+  const compact=sidebarIsCompact();
+  return '<header class="topbar">'+iconButton('mobile','menu','Menu principal','aria-controls="sidebar" aria-expanded="'+sidebarOpen+'"')+
+    iconButton('sidebar-size','sidebar',sidebarSizeLabel(compact),'aria-controls="sidebar" aria-expanded="'+!compact+'"')+'<div class="welcome"><h1>'+
     esc(page==='agenda' ? greet+', '+state.me.name.split(' ')[0]+'!' : routeName())+(page==='agenda'?' <span class="wave" aria-hidden="true">👋</span>':'')+'</h1><p>'+esc(descriptions[page] || 'Organize seus atendimentos, reuniões e compromissos.')+'</p></div>'+
     '<div class="header-actions"><button class="search-box" data-action="search">'+icon('search',19)+'<span>Buscar atendimentos, clientes ou compromissos…</span><kbd>Ctrl K</kbd></button>'+
     (state.connectionCode&&net==='Conectado'?'<button class="secondary connection-code" data-action="connection-code" title="Código do servidor" aria-label="Código do servidor">'+icon('network',18)+'<span>'+esc(state.connectionCode.match(/.{1,4}/g).join(' '))+'</span></button>':'')+
@@ -478,7 +486,7 @@ function render(animateSelector,timing) {
   const all=appointments();
   const agenda=['agenda','team'].includes(page);
   const panel=page==='agenda'&&!hideSide;
-  root.innerHTML='<div class="app-shell">'+navigation()+'<div class="sidebar-scrim" aria-hidden="true" data-action="mobile"></div><main class="app-main">'+header()+
+  root.innerHTML='<div class="app-shell'+(sidebarIsCompact()?' sidebar-compact':'')+'">'+navigation()+'<div class="sidebar-scrim" aria-hidden="true" data-action="mobile"></div><main class="app-main">'+header()+
     (agenda?'<div class="workspace '+(panel?'with-panel':'')+'">'+agendaMain(all)+(panel?rightPanel(all):'')+'</div>':
       '<section class="page-surface">'+(page==='inbox'?inboxPage():page==='work'?workPage(all):page==='history'?historyPage(all):settingsPage())+'</section>')+'</main></div>';
   renderConnection(); tick();
@@ -487,11 +495,21 @@ function render(animateSelector,timing) {
 function toggleSidebar() {
   sidebarOpen=!sidebarOpen;
   const sidebar=root.querySelector('#sidebar');
-  const toggle=root.querySelector('.topbar [aria-controls="sidebar"]');
+  const toggle=root.querySelector('.topbar [data-action="mobile"]');
   sidebar.classList.toggle('expanded',sidebarOpen);
   toggle.setAttribute('aria-expanded',String(sidebarOpen));
   (sidebarOpen?sidebar.querySelector('[aria-current="page"]'):toggle).focus();
 }
+function updateSidebarSize() {
+  const toggle=root.querySelector('.topbar [data-action="sidebar-size"]');
+  if (!toggle) return;
+  const compact=sidebarIsCompact();
+  root.querySelector('.app-shell').classList.toggle('sidebar-compact',compact);
+  toggle.title=sidebarSizeLabel(compact);
+  toggle.setAttribute('aria-label',toggle.title);
+  toggle.setAttribute('aria-expanded',String(!compact));
+}
+compactSidebarViewport.addEventListener('change',updateSidebarSize);
 function inboxPage() {
   const categories=['Recebidas','Enviadas','Pendentes','Aceitas','Recusadas','Finalizadas'];
   const list=state.requests.filter(r=>inbox==='Recebidas'?r.recipient===own():inbox==='Enviadas'?r.sender===own():inbox==='Pendentes'?['Pendente','Horário sugerido'].includes(r.status):r.status===inbox.slice(0,-1));
@@ -800,7 +818,7 @@ async function action(element,event) {
       if (id==='team'&&team===own()) team=people(own())[0]?.[0]||own();
       render('.app-main > :is(.workspace,.page-surface)',timing);
       const current=root.querySelector('.nav-link[aria-current="page"]');
-      if (fromMenu) root.querySelector('.topbar [aria-controls="sidebar"]').focus();
+      if (fromMenu) root.querySelector('.topbar [data-action="mobile"]').focus();
       else if (!event.detail) current.focus({preventScroll:true});
       moveSelection(current.querySelector('.nav-selection'),previous,timing);
       return;
@@ -819,6 +837,10 @@ async function action(element,event) {
       return;
     }
     case 'mobile': return toggleSidebar();
+    case 'sidebar-size':
+      sidebarPreference=!sidebarIsCompact();
+      try { local.set('sidebar-compact',sidebarPreference); } catch { /* The sidebar still works for this session. */ }
+      return updateSidebarSize();
     case 'panel': hideSide=!hideSide;return render(hideSide?'.calendar-content':'.right-panel');
     case 'previous': return navigate(-1);
     case 'next': return navigate(1);
