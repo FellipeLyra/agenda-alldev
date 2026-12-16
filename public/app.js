@@ -70,6 +70,28 @@ const completionLabel = a => a.category==='task'?'Concluída':'Concluído';
 const completionStatus = a => completionLabel(a)+(a.pending?' · sincronização pendente':'');
 const completionBadge = a => '<span class="completion-badge" title="'+esc(completionStatus(a))+'">'+icon('check',14)+
   '<span>'+esc(completionLabel(a))+'</span>'+(a.pending?'<small class="completion-pending">Sincronização pendente</small>':'')+'</span>';
+const urgentBadge = '<span class="urgent-badge">Urgente</span>';
+function lastScheduledDay(a) {
+  if (a.end?.endsWith('T00:00')) return civil(addDay(new Date(a.end),-1));
+  return a.end?.slice(0,10)||appointmentDate(a);
+}
+function pendingDay(a) {
+  if (ended(a)||a.restricted&&!a.status) return '';
+  return lastScheduledDay(a)||(a.category==='task'&&a.created?civil(new Date(a.created)):'');
+}
+function carriedItems(list,d) {
+  const day=civil(d), today=civil(new Date());
+  return list.filter(a=>{
+    const since=pendingDay(a);
+    if (!since) return false;
+    if (a.category==='task') return since<day||since===day&&!appointmentDate(a);
+    return since<day&&day===today;
+  });
+}
+const isUrgent = (a,d=new Date()) => {
+  const since=pendingDay(a);
+  return !ended(a)&&(a.priority==='Urgente'||Boolean(since&&since<civil(d)));
+};
 const statusOptions = current => state.statuses
   .filter(status=>status!=='Aguardando transferência'||status===current);
 const canChangeStatus = a => a?.writable&&a.status!=='Aguardando transferência';
@@ -152,10 +174,15 @@ function showNative(list) {
     return;
   }
   for (const n of [...list].reverse().filter(x=>x.id>lastNotice && !x.seen)) {
-    announce(n.message);
+    const openTask=n.taskRequest?()=>void openNotifiedTask(n.taskRequest).catch(error=>announce(error.message,'error')):null;
+    announce(n.message,'ok',openTask?{label:'Abrir tarefa',run:openTask}:undefined);
     if (state.settings.native && window.Notification?.permission === 'granted') {
-      if (navigator.serviceWorker?.controller) navigator.serviceWorker.ready.then(r=>r.showNotification('Agenda Alldev',{ body:n.message,icon:'/app-icon.svg',tag:'agenda-'+n.id })).catch(()=>{});
-      else try { new Notification('Agenda Alldev',{ body:n.message,icon:'/app-icon.svg' }); } catch {}
+      const options={body:n.message,icon:'/app-icon.svg',tag:'agenda-'+n.id,data:{taskRequest:n.taskRequest}};
+      if (navigator.serviceWorker?.controller) navigator.serviceWorker.ready.then(r=>r.showNotification('Agenda Alldev',options)).catch(()=>{});
+      else try {
+        const notification=new Notification('Agenda Alldev',options);
+        if (openTask) notification.onclick=()=>{window.focus();notification.close();openTask();};
+      } catch {}
     }
     if (state.settings.sounds) try {
       const context = new AudioContext();
@@ -234,7 +261,7 @@ async function operation(type,data,{ offline=false,confirmable=false }={}) {
   function enqueue() {
     if (!offline || !['create','edit'].includes(type) || data.files?.length) throw new Error('Esta ação precisa de conexão com o servidor local.');
     const target = data.id;
-    const item = { op,target };
+    const item = { op,target,queuedAt:new Date().toISOString() };
     queue.push(item);
     try { saveQueue(); } catch { queue.pop(); throw new Error('Não há espaço para guardar a alteração neste computador.'); }
     announce('Alteração guardada para sincronização.');
@@ -258,7 +285,7 @@ function appointments() {
     const d = item.op.data, old = map.get(d.id);
     if (item.op.type === 'edit' && !old) continue;
     if (old && d.version !== old.version) continue;
-    map.set(d.id,{ ...old,...d,id:d.id,owner:own(),writable:true,pending:true,version:(old?.version || 0)+1 });
+    map.set(d.id,{ ...old,...d,id:d.id,owner:own(),created:old?.created||item.queuedAt,writable:true,pending:true,version:(old?.version || 0)+1 });
   }
   return [...map.values()];
 }
@@ -337,31 +364,36 @@ function segment(a,d) {
   const end=!a.end ? start+1 : a.end.length===10||a.end.slice(0,10)>day ? 1440 : minute(a.end.slice(11));
   return { a, start, end };
 }
-function layouts(list,d) {
-  const result = dayEvents(list,d).map(a=>segment(a,d));
+function layouts(list,d,scale) {
+  const result = dayEvents(list,d).map(a=>{
+    const item=segment(a,d);
+    const duration=a.end?item.end-item.start:15;
+    const height=Math.max(a.end?25:36,duration*scale+(a.end?0:4));
+    return {...item,height,visualEnd:item.start+(height-4)/scale};
+  });
   let active = [], group = [], end = -1, count=1;
   function finish() { for (const item of group) item.count=count; group=[]; count=1; }
   for (const item of result) {
     if (item.start>=end) { finish(); active=[]; end=-1; }
-    active=active.filter(n=>n.end>item.start);
+    active=active.filter(n=>n.visualEnd>item.start);
     item.col=0;
     while (active.some(n=>n.col===item.col)) item.col++;
     count=Math.max(count,item.col+1);
-    end=Math.max(end,item.end);
+    end=Math.max(end,item.visualEnd);
     group.push(item); active.push(item);
   }
   finish();
   return result;
 }
 function eventCard(item,d,first,scale,compact,isReadOnly) {
-  const { a,start,end,col,count } = item, c=category(a.category);
+  const { a,start,height,col,count } = item, c=category(a.category);
   const editable=a.writable && !ended(a) && !isReadOnly;
   const done=completed(a);
   const showStatus=a.category==='task'||Boolean(a.status&&a.status!=='Agendado');
   const badge=done ? completionStatus(a) : showStatus ? a.status :
     a.pending ? 'Pendente' : a.transferFrom ? 'Transferência' : a.participants?.length ? a.participants.length+1+' participantes' : a.status;
-  const style='--event:'+esc(c.color)+';--top:'+((start-first)*scale)+'px;--height:'+Math.max(25,(end-start)*scale)+'px;--col:'+col+';--count:'+count;
-  return '<div class="event-card '+(compact?'compact ':'')+((end-start)*scale<46?'short ':'')+(done?'completed':ended(a)?'ended':'')+'" style="'+style+'"'+idAttr(a.id)+' data-when="'+civil(d)+'"'+(editable&&a.end.length!==10?' draggable="true"':'')+'>'+
+  const style='--event:'+esc(c.color)+';--top:'+((start-first)*scale)+'px;--height:'+height+'px;--col:'+col+';--count:'+count;
+  return '<div class="event-card '+(compact?'compact ':'')+(height<46?'short ':'')+(done?'completed':ended(a)?'ended':'')+'" style="'+style+'"'+idAttr(a.id)+' data-when="'+civil(d)+'"'+(editable&&a.end.length!==10?' draggable="true"':'')+'>'+
     '<button class="event-open" data-action="detail"'+idAttr(a.id)+' aria-label="'+esc(a.title+', '+compactTime(a)+(badge?', '+badge:''))+'">'+
     '<span class="event-icon">'+icon(a.transferFrom?'repeat':c.icon,22)+'</span><span class="event-text"><strong>'+esc(a.title)+'</strong><small>'+esc(compactTime(a))+
     (!compact?' · '+esc(a.restricted ? c.name : a.client || c.name):'')+'</small></span>'+
@@ -370,31 +402,49 @@ function eventCard(item,d,first,scale,compact,isReadOnly) {
     (editable?iconButton('event-menu','more','Ações do compromisso',idAttr(a.id))+
       (a.end.length===16?'<button class="resize" type="button" data-resize="'+esc(a.id)+'" aria-label="Redimensionar duração. Use as setas para ajustar 15 minutos."></button>':''):'')+'</div>';
 }
-function rangeFor(days,lists) {
-  const starts = [minute(state.settings.start || '08:00')];
-  const ends = [minute(state.settings.end || '18:00')];
+const availabilityFor = owner => owner===own()?state.settings:state.users.find(u=>u.id===owner)?.workHours;
+function shiftFor(p,d) {
+  if (!p?.days?.includes(d.getDay())) return null;
+  const start=minute(p.start), end=minute(d.getDay()===6&&p.saturdayEnd?p.saturdayEnd:p.end);
+  const lunchStart=Math.max(start,minute(p.lunchStart)), lunchEnd=Math.min(end,minute(p.lunchEnd));
+  return {start,end,lunch:lunchStart<lunchEnd?{start:lunchStart,end:lunchEnd}:null};
+}
+function rangeFor(days,lists,shifts) {
+  const staffed=shifts.filter(Boolean);
+  const starts = staffed.length?staffed.map(s=>s.start):[minute(state.settings.start || '08:00')];
+  const ends = staffed.length?staffed.map(s=>s.end):[minute(state.settings.end || '18:00')];
   days.forEach((d,i)=>dayEvents(lists[i],d).forEach(a=>{const t=segment(a,d); starts.push(t.start);ends.push(t.end);}));
   return [Math.max(0,Math.floor(Math.min(...starts)/60)*60),Math.min(1440,Math.ceil(Math.max(...ends)/60)*60)];
 }
-function timeline(days, lists, titles, editable, compact=false, overview=false) {
-  const [first,last]=rangeFor(days,lists);
+function timeline(days, lists, titles, editable, owners, compact=false, overview=false) {
+  const prefs=owners.map(availabilityFor), shifts=days.map((d,i)=>shiftFor(prefs[i],d));
+  const [first,last]=rangeFor(days,lists,shifts);
   const scale=compact?1:1.12, height=(last-first)*scale;
   const steps=Array.from({ length:(last-first)/60+1 },(_,i)=>first+i*60);
   const labels='<div class="timeline-hours">'+steps.map(t=>'<span style="top:'+((t-first)*scale)+'px">'+hm(t)+'</span>').join('')+'</div>';
   const cols=days.map((d,i)=>{
-    const events=layouts(lists[i],d).map(x=>eventCard(x,d,first,scale,compact,!editable[i])).join('');
+    const events=layouts(lists[i],d,scale).map(x=>eventCard(x,d,first,scale,compact,!editable[i])).join('');
     const today=civil(d)===civil(new Date());
+    const shift=shifts[i];
+    const band=(start,end,label,kind='')=>start<end?'<div class="availability-band '+kind+'" style="top:'+((start-first)*scale)+
+      'px;height:'+((end-start)*scale)+'px"><span>'+esc(label)+'</span></div>':'';
+    const bands=shift?
+      band(first,shift.start,'Fora da jornada')+
+      (shift.lunch?band(shift.lunch.start,shift.lunch.end,'Almoço · '+hm(shift.lunch.start)+'–'+hm(shift.lunch.end),'lunch'):'')+
+      band(shift.end,last,'Fora da jornada · '+hm(shift.end)):
+      prefs[i]?band(first,last,'Fora da jornada'):'';
     return '<div class="day-column" aria-label="'+esc(titles[i] || dayMonth.format(d))+'" data-day="'+civil(d)+'" data-first="'+first+'" data-last="'+last+'" data-scale="'+scale+'" data-editable="'+editable[i]+'">'+
-      steps.slice(0,-1).map(t=>'<button class="time-slot" type="button" data-action="slot" data-id="'+civil(d)+'T'+hm(t)+'" style="top:'+((t-first)*scale)+'px;height:'+(60*scale)+'px" aria-label="Agendar às '+hm(t)+'"'+(editable[i]?'':' disabled')+'></button>').join('')+events+
+      steps.slice(0,-1).map(t=>'<button class="time-slot" type="button" data-action="slot" data-id="'+civil(d)+'T'+hm(t)+'" style="top:'+((t-first)*scale)+'px;height:'+(60*scale)+'px" aria-label="Agendar às '+hm(t)+'"'+(editable[i]?'':' disabled')+'></button>').join('')+bands+events+
       (today?'<div class="now-line" hidden><span></span></div>':'')+'</div>';
   }).join('');
   const untimed=days.map((d,i)=>lists[i].filter(a=>!a.start&&a.dateOnly===civil(d)));
-  const datedRow=untimed.some(items=>items.length)?'<div class="timeline-head timeline-dated"><span>Sem horário</span>'+untimed.map(items=>'<div>'+
-    items.map(a=>calendarChip(a,a.title)).join('')+'</div>').join('')+'</div>':'';
+  const carried=days.map((d,i)=>carriedItems(lists[i],d));
+  const chipRow=(label,columns,carry=false)=>columns.some(items=>items.length)?'<div class="timeline-head timeline-dated'+(carry?' timeline-pending':'')+'"><span>'+label+'</span>'+
+    columns.map((items,i)=>'<div>'+items.map(a=>calendarChip(a,a.title,carry&&isUrgent(a,days[i]))).join('')+'</div>').join('')+'</div>':'';
   return '<div class="timeline-scroll"'+(overview?' tabindex="0" aria-label="Horários da equipe" role="region"':'')+
     '><div class="timeline'+(compact?' multi':'')+(overview?' team-overview':'')+'" style="--body-height:'+height+'px;--days:'+days.length+'">'+
     (titles.length?'<div class="timeline-head"><span></span>'+titles.map(t=>'<strong>'+esc(t)+'</strong>').join('')+'</div>':'')+
-    datedRow+'<div class="timeline-body">'+labels+cols+'</div></div></div>';
+    chipRow('Sem horário',untimed)+chipRow('Pendências',carried,true)+'<div class="timeline-body">'+labels+cols+'</div></div></div>';
 }
 function calendarMatrix(d) {
   const start=addDay(monthAt(d),-monthAt(d).getDay());
@@ -402,26 +452,27 @@ function calendarMatrix(d) {
   return Array.from({ length:count },(_,i)=>addDay(start,i));
 }
 const dayNames=['D','S','T','Q','Q','S','S'];
-function calendarChip(a,label) {
+function calendarChip(a,label,urgent=false) {
   const done=completed(a);
-  const status=done?completionStatus(a):a.status;
+  const status=urgent?'Urgente':done?completionStatus(a):a.status;
   return '<button class="month-event'+(done?' completed':'')+'" data-action="detail"'+idAttr(a.id)+' style="--event:'+category(a.category).color+'"'+
     (status?' aria-label="'+esc(label+', '+status)+'" title="'+esc(status)+'"':'')+'>'+
-    (done?completionBadge(a)+'<span>'+esc(label)+'</span>':esc(label))+'</button>';
+    (done?completionBadge(a):urgent?urgentBadge:'')+'<span>'+esc(label)+'</span></button>';
 }
 function monthGrid(list) {
   return '<div class="month-grid">'+['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(n=>'<div class="month-label">'+n+'</div>').join('')+calendarMatrix(date).map(d=>{
-    const items=[...list.filter(a=>!a.start&&a.dateOnly===civil(d)),...dayEvents(list,d)];
+    const carried=carriedItems(list,d);
+    const items=[...list.filter(a=>!a.start&&a.dateOnly===civil(d)),...dayEvents(list,d),...carried];
     return '<div class="month-cell '+(d.getMonth()!==date.getMonth()?'muted':'')+'"><button class="month-day '+(civil(d)===civil(new Date())?'current':'')+'" data-action="open-day"'+idAttr(civil(d))+' aria-label="'+esc(dayMonth.format(d))+'">'+d.getDate()+'</button>'+
-      items.slice(0,3).map(a=>calendarChip(a,(a.start?a.start.slice(11,16)+' ':'')+a.title)).join('')+
+      items.slice(0,3).map(a=>calendarChip(a,(!carried.includes(a)&&a.start?a.start.slice(11,16)+' ':'')+a.title,carried.includes(a)&&isUrgent(a,d))).join('')+
       (items.length>3?'<button class="inline" data-action="open-day"'+idAttr(civil(d))+'>+'+(items.length-3)+' compromissos</button>':'')+'</div>';
   }).join('')+'</div>';
 }
-function listRow(a,teamMode=false) {
+function listRow(a,teamMode=false,urgent=isUrgent(a)) {
   const c=category(a.category);
   const done=completed(a);
   return '<button class="list-row'+(done?' completed':'')+'" data-action="detail"'+idAttr(a.id)+'><span class="list-icon" style="--event:'+c.color+'">'+icon(c.icon,20)+'</span><span class="row-title"><strong>'+esc(a.title)+'</strong><small>'+esc([a.client,c.name,teamMode?person(a.owner):''].filter(Boolean).join(' · '))+'</small></span><span class="row-date">'+esc(appointmentDateLabel(a))+'</span>'+
-    (done?completionBadge(a):'<span class="pill">'+esc(a.pending?'Pendente':a.status || 'Ocupado')+'</span>')+icon('right',17)+'</button>';
+    (done?completionBadge(a):urgent?urgentBadge:'<span class="pill">'+esc(a.pending?'Pendente':a.status || 'Ocupado')+'</span>')+icon('right',17)+'</button>';
 }
 function agendaMain(all) {
   const teamPage=page==='team';
@@ -435,19 +486,20 @@ function agendaMain(all) {
   if (wholeTeam()) {
     const coworkers=[[own(),'Minha agenda'],...people(own())];
     content=timeline(coworkers.map(()=>date),coworkers.map(([id])=>taskSet(id,visible)),coworkers.map(([,name])=>name),
-      coworkers.map(([id])=>id===own()),true,true);
+      coworkers.map(([id])=>id===own()),coworkers.map(([id])=>id),true,true);
   } else if (teamDayView()) {
-    content=timeline([date,date],[taskSet(own(),visible),shown],['Minha agenda',person(owner)],[true,false],true);
+    content=timeline([date,date],[taskSet(own(),visible),shown],['Minha agenda',person(owner)],[true,false],[own(),owner],true);
   } else if (view==='Dia') {
-    content=timeline([date],[shown],[],[owner===own()]);
+    content=timeline([date],[shown],[],[owner===own()],[owner]);
   } else if (view==='Semana') {
     const first=addDay(date,-(date.getDay()+6)%7), days=Array.from({ length:7 },(_,i)=>addDay(first,i));
-    content=timeline(days,days.map(()=>shown),days.map(d=>cap(weekday.format(d))+' '+d.getDate()),days.map(()=>owner===own()),true);
+    content=timeline(days,days.map(()=>shown),days.map(d=>cap(weekday.format(d))+' '+d.getDate()),days.map(()=>owner===own()),days.map(()=>owner),true);
   } else if (view==='Mês') {
     content=monthGrid(shown);
   } else {
-    const list=shown.filter(a=>appointmentDate(a)>=civil(date)).sort((a,b)=>(a.start||a.dateOnly).localeCompare(b.start||b.dateOnly));
-    content='<div class="agenda-list">'+(list.map(a=>listRow(a,teamPage)).join('') || blank('calendar','Nenhum compromisso neste período','Mude a data ou crie um agendamento.'))+'</div>';
+    const carried=carriedItems(shown,date);
+    const list=shown.filter(a=>appointmentDate(a)>=civil(date)&&!carried.includes(a)).sort((a,b)=>appointmentDate(a).localeCompare(appointmentDate(b)));
+    content='<div class="agenda-list">'+([...carried,...list].map(a=>listRow(a,teamPage,isUrgent(a,date))).join('') || blank('calendar','Nenhum compromisso neste período','Mude a data ou crie um agendamento.'))+'</div>';
   }
   return '<section class="calendar-surface" aria-label="Calendário">'+toolbar()+(teamPage?
     '<div class="team-bar"><label>Colaborador <select data-change="team" aria-label="Colaborador">'+
@@ -458,17 +510,16 @@ function agendaMain(all) {
     '<div class="calendar-content">'+content+'</div></section>';
 }
 function freeMinutes(list,d) {
-  const settings=state.settings;
-  if (!settings.days.includes(d.getDay())) return 'Fora da jornada';
-  const start=minute(settings.start),end=minute(settings.end);
+  const shift=shiftFor(state.settings,d);
+  if (!shift) return 'Fora da jornada';
   const spans=dayEvents(list,d).filter(a=>a.end&&a.status!=='Cancelado').map(a=>segment(a,d));
-  spans.push({ start:minute(settings.lunchStart),end:minute(settings.lunchEnd) });
-  const left=minutesAvailable(start,end,spans);
+  if (shift.lunch) spans.push(shift.lunch);
+  const left=minutesAvailable(shift.start,shift.end,spans);
   return Math.floor(left/60)+'h '+pad(left%60)+'min';
 }
 function rightPanel(all) {
   const personal=taskSet(own(),all).filter(a=>a.status!=='Cancelado');
-  const today=dayEvents(personal,date);
+  const today=[...dayEvents(personal,date),...personal.filter(a=>!a.start&&a.dateOnly===civil(date)),...carriedItems(personal,date)];
   const next=personal.filter(a=>!ended(a)&&a.start>=localTime(new Date())).sort((a,b)=>a.start.localeCompare(b.start))[0];
   const pending=currentPending();
   const cardTitle=(i,title,badge='')=>'<h2>'+icon(i,19)+esc(title)+badge+'</h2>';
@@ -493,6 +544,8 @@ function tick() {
     if (!line.hidden) { line.style.top=(offset*Number(column.dataset.scale))+'px'; line.firstElementChild.textContent=clock(now); }
   }
   const changed=clockDay && clockDay!==day;
+  if (changed && civil(date)===clockDay) date=now;
+  if (changed && civil(mini)===clockDay) mini=now;
   clockDay=day;
   if (changed && !modal.open) render();
 }
@@ -507,8 +560,8 @@ function setupView() {
     (connect?'<label>Endereço do servidor<input name="url" placeholder="https://agenda.empresa.local:41777" required value="'+esc(local.get('server',''))+'"></label>':
       (newAccount?'<label>Seu nome<input name="name" autocomplete="name" autofocus required maxlength="80"></label>':'')+
       '<label>Usuário<input name="username" autocomplete="'+(newAccount?'off':'username')+'" '+(newAccount?'pattern="[a-zA-Z0-9._\\-]{3,40}"':'autofocus')+' required></label>'+
-      '<label>Senha<input name="password" type="password" autocomplete="'+(newAccount?'new-password':'current-password')+'" '+(newAccount?'minlength="10" placeholder="Mínimo de 10 caracteres"':'')+' required></label>'+
-      (register?'<label>Confirmar senha<input name="confirmPassword" type="password" autocomplete="new-password" minlength="10" required></label>':''))+
+      '<label>Senha<input name="password" type="password" autocomplete="'+(newAccount?'new-password':'current-password')+'" '+(newAccount?'minlength="4" placeholder="Mínimo de 4 caracteres"':'')+' required></label>'+
+      (register?'<label>Confirmar senha<input name="confirmPassword" type="password" autocomplete="new-password" minlength="4" required></label>':''))+
     '<div class="form-error" role="alert" hidden></div><button class="primary" type="submit">'+(setup?'Criar administrador':register?'Solicitar acesso':connect?'Abrir servidor':'Entrar')+icon('right',18)+'</button></form>'+
     '<div class="auth-links">'+(login?button('register','Criar conta','','inline auth-link'):'')+
     (register?button('login-view','Voltar para entrar','','inline auth-link'):button(connect?'retry':'connect',connect?'Tentar este servidor novamente':'Conectar a outro servidor','','inline auth-link'))+'</div></section></main>';
@@ -600,7 +653,7 @@ function kanbanPage(all) {
           return '<article class="kanban-card" style="--category-color:'+esc(c.color)+'"'+idAttr(a.id)+(movable?' draggable="true"':'')+'>'+
           '<span class="kanban-category">'+icon(c.icon,15)+esc(c.name)+'</span>'+
           '<button type="button" class="kanban-card-title" data-action="detail"'+idAttr(a.id)+'><strong>'+esc(a.title)+'</strong>'+
-          (done?completionBadge(a):'')+'</button><small>'+esc(appointmentDateLabel(a))+'</small>'+
+          (done?completionBadge(a):isUrgent(a)?urgentBadge:'')+'</button><small>'+esc(appointmentDateLabel(a))+'</small>'+
           (a.client?'<small>'+esc(a.client)+'</small>':'')+
           (movable?statusControl(a,'Alterar status de '+a.title):'<small>'+esc(person(a.owner))+'</small>')+'</article>';
         }).join(''):'<p class="kanban-empty">Nenhum agendamento</p>')+'</section>';
@@ -609,7 +662,7 @@ function kanbanPage(all) {
 function workPage(all) {
   const list=all.filter(a=>!a.restricted && a.category!=='meeting' && a.category!=='personal').filter(a=>
     (!filter.client || a.client?.toLowerCase().includes(filter.client.toLowerCase()))&&(!filter.owner||a.owner===filter.owner)&&(!filter.status||a.status===filter.status)&&
-    (!filter.category||a.category===filter.category)&&(!filter.priority||a.priority===filter.priority)&&(!filter.from||appointmentDate(a)>=filter.from)&&(!filter.to||(appointmentDate(a) && appointmentDate(a)<=filter.to)));
+    (!filter.category||a.category===filter.category)&&(!filter.priority||(isUrgent(a)?'Urgente':a.priority)===filter.priority)&&(!filter.from||appointmentDate(a)>=filter.from)&&(!filter.to||(appointmentDate(a) && appointmentDate(a)<=filter.to)));
   const select=(n,label,values)=>'<label>'+label+'<select name="'+n+'">'+options([['','Todos'],...values],filter[n]||'')+'</select></label>';
   return '<div class="page-tools"><h2>Todos os atendimentos</h2>'+button('new','Novo agendamento','plus','primary')+'</div>'+
     '<form class="filters" data-form="filter"><label>Cliente<input name="client" value="'+esc(filter.client||'')+'" placeholder="Nome do cliente"></label>'+select('owner','Responsável',people())+
@@ -629,6 +682,7 @@ function settingsPage() {
   const p=state.settings;
   return '<div class="settings-grid"><section class="settings-card"><h2>Preferências da agenda</h2><form data-form="settings" class="form-grid">'+
     [['start','Início da jornada'],['end','Fim da jornada'],['lunchStart','Início do almoço'],['lunchEnd','Fim do almoço']].map(([k,label])=>'<label>'+label+'<input name="'+k+'" type="time" value="'+esc(p[k])+'" required></label>').join('')+
+    textField('saturdayEnd','Fim da jornada no sábado (opcional)',p.saturdayEnd,'type="time"')+
     '<fieldset class="full day-checks"><legend>Dias úteis</legend>'+['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map((label,i)=>'<label class="check-label"><input type="checkbox" name="days" value="'+i+'"'+checked(p.days.includes(i))+'>'+label+'</label>').join('')+'</fieldset>'+
     '<label>Duração padrão (min)<input type="number" name="duration" min="5" max="480" value="'+p.duration+'" required></label><label>Visualização inicial<select name="view">'+options(['Dia','Semana','Mês','Lista'],p.view)+'</select></label>'+
     '<label>Tema<select name="theme">'+options(['Claro','Escuro'],p.theme)+'</select></label>'+
@@ -679,27 +733,27 @@ const filesField = '<div class="full attachment-field"><label>Anexos<input name=
   '<small class="subtle">Selecione arquivos ou cole uma imagem no campo de texto com Ctrl+V. Até seis arquivos de 5 MB.</small>'+
   '<div class="attachment-queue" aria-live="polite"></div></div>';
 function suggested(day=civil(date),owner=own()) {
-  const p=state.settings, duration=p.duration||60;
-  const d=new Date(day+'T12:00'), appointmentsOfDay=dayEvents(taskSet(owner,appointments()),d).filter(x=>x.end&&!ended(x)).map(a=>segment(a,d));
-  const lunch={ start:minute(p.lunchStart),end:minute(p.lunchEnd) };
-  const start=minute(p.start), end=minute(p.end);
+  const p=availabilityFor(owner), d=new Date(day+'T12:00'), shift=shiftFor(p,d);
+  if (!shift) return null;
+  const {start,end,lunch}=shift, duration=p.duration||60;
+  const appointmentsOfDay=dayEvents(taskSet(owner,appointments()),d).filter(x=>x.end&&!ended(x)).map(a=>segment(a,d));
+  if (lunch) appointmentsOfDay.push(lunch);
   const first=day===civil(new Date())?Math.max(start,Math.ceil(minute(clock(new Date()))/15)*15):start;
   for (let from=first;from+duration<=end;from+=15) {
-    if ([...appointmentsOfDay,lunch].some(t=>t.start<from+duration && t.end>from)) continue;
+    if (appointmentsOfDay.some(t=>t.start<from+duration && t.end>from)) continue;
     return [day+'T'+hm(from),day+'T'+hm(from+duration)];
   }
-  const preferred=day+'T'+p.start;
-  return [preferred,localTime(new Date(+new Date(preferred)+duration*60000))];
+  return null;
 }
 function formAppointment(a = {}, start, { duplicate=false,assignment=false,delegation=false,draft=true }={}) {
   const editing=Boolean(a.id)&&!duplicate;
   const isNew=!editing;
   const key = !editing&&!duplicate&&draft ? 'draft:'+own()+':'+(delegation?'delegation':assignment?'assign':'appointment') : '';
-  const saved = key && !start ? local.get(key,null) : null;
-  const value=saved ? {...saved,...(Object.hasOwn(saved,'end') ? {} : scheduleValues(saved))} :
-    isNew ? { ...a,title:duplicate?a.title+' (cópia)':a.title,start:delegation?'':start||suggested()[0],end:'' } : a;
   const recipients=assignment?people(own()):people();
   const defaultOwner=assignment?recipients[0]?.[0]:own();
+  const saved = key && !start ? local.get(key,null) : null;
+  const value=saved ? {...saved,...(Object.hasOwn(saved,'end') ? {} : scheduleValues(saved))} :
+    isNew ? { ...a,title:duplicate?a.title+' (cópia)':a.title,start:delegation?'':start||suggested(civil(date),defaultOwner)?.[0]||civil(date)+'T'+(state.settings.start||'08:00'),end:'' } : a;
   const allowTeam=isNew&&!delegation&&state.me.role==='admin';
   if (allowTeam) recipients.push([teamOwner,'Toda a equipe — primeiro a assumir']);
   const type=value.category||'service';
@@ -727,7 +781,7 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,deleg
     (editing?textarea('log','Adicionar ao histórico'):'')+
     (allowTeam||delegation?'<p class="full subtle" data-team-attachments'+(delegation?'':' hidden')+'>Os anexos ficam disponíveis para a equipe enquanto a tarefa está aberta.</p>':'')+
     filesField+
-    (isNew?textField('due','Prazo da atividade atribuída',value.due,'type="date"'):'')+
+    (isNew&&!delegation?textField('due','Prazo da atividade atribuída',value.due,'type="date"'):'')+
     (isNew&&!assignment&&!delegation?'<label>Repetir<select name="step">'+options([['0','Não repetir'],['1','Diariamente'],['7','Semanalmente'],['14','A cada duas semanas']],value.step||'0')+'</select></label>'+textField('count','Total de ocorrências',value.count||2,'type="number" min="2" max="24"'):'')+
     '</div></details>'+
     endForm(delegation?'Publicar para a equipe':submitLabel)+'</form>','drawer');
@@ -738,14 +792,18 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,deleg
 }
 function updateAppointmentDestination(form,categoryChanged=false) {
   const hint=form.querySelector('[data-team-destination]');
-  if (!hint) return;
-  const {owner,category,status,step,count}=form.elements;
-  if (categoryChanged&&category.value!=='task'&&owner.value===teamOwner) {
+  const {owner,category,status,step,count,due}=form.elements;
+  if (hint&&categoryChanged&&category.value!=='task'&&owner.value===teamOwner) {
     owner.value=form.dataset.previousOwner||form.dataset.defaultOwner;
   }
-  const delegates=owner.value===teamOwner;
+  const delegates=owner?.value===teamOwner;
   if (delegates) category.value='task';
-  else if (owner.value) form.dataset.previousOwner=owner.value;
+  else if (owner?.value) form.dataset.previousOwner=owner.value;
+  if (due) {
+    due.disabled=category.value==='task';
+    due.closest('label').hidden=due.disabled;
+  }
+  if (!hint) return;
   for (const option of status.options) option.disabled=delegates&&!teamTaskStatus(option.value);
   if (status.selectedOptions[0]?.disabled) status.value='Agendado';
   for (const input of [step,count].filter(Boolean)) {
@@ -766,10 +824,11 @@ async function detail(id) {
   if (!a) throw new Error('Compromisso indisponível.');
   const c=category(a.category);
   const readonly=!a.writable || (page==='team' && team!==own() && !teamDayView());
-  const properties=[['Tipo',c.name],['Horário',appointmentDateLabel(a)+(a.end?' até '+finishLabel(a):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Prioridade',a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
+  const carriedToday=carriedItems([a],new Date()).length>0 && lastScheduledDay(a) && isUrgent(a);
+  const properties=[['Tipo',c.name],[carriedToday?'Horário original':'Horário',appointmentDateLabel(a)+(a.end?' até '+finishLabel(a):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Prioridade',isUrgent(a)?'Urgente':a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
   openModal(a.title,
     '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+
-      (label==='Status'&&completed(a)?completionBadge(a):esc(v))+'</dd></div>').join('')+'</dl>'+
+      (label==='Status'&&completed(a)?completionBadge(a):label==='Prioridade'&&v==='Urgente'?urgentBadge:esc(v))+'</dd></div>').join('')+'</dl>'+
     (a.description?'<h3>Descrição</h3><p class="preserve">'+esc(a.description)+'</p>':'')+
     '<section class="detail-observations"'+(a.notes?'':' hidden')+'><h3>Observações internas</h3>'+
     (a.notes?'<p class="preserve">'+esc(a.notes)+'</p>':'')+'<div class="observation-images"></div></section>'+
@@ -785,11 +844,7 @@ async function detail(id) {
     if (!node.isConnected) return;
     const images=data.files.filter(file=>file.preview);
     if (images.length) {
-      observations.querySelector('.observation-images').innerHTML=images.map(file=>{
-        const src='/api/attachment/'+esc(file.id)+'?preview=1';
-        return '<a href="'+src+'" target="_blank" rel="noopener" title="Abrir '+esc(file.name)+'"><img src="'+src+
-          '" alt="'+esc(file.name)+'" loading="lazy" decoding="async"></a>';
-      }).join('');
+      observations.querySelector('.observation-images').innerHTML=imagePreviews(images);
       observations.hidden=false;
     }
     node.innerHTML=(data.files.length?'<h3>Anexos</h3><div class="file-list">'+data.files.map(f=>'<a href="/api/attachment/'+esc(f.id)+'">'+icon('download',16)+esc(f.name)+' <small>'+Math.ceil(f.size/1024)+' KB</small></a>').join('')+'</div>':'')+
@@ -798,6 +853,13 @@ async function detail(id) {
     if (!node.isConnected) return;
     node.innerHTML='<h3>Histórico do compromisso</h3>'+historyLines(state.history.filter(l=>l.appointment===id))+'<p class="subtle">'+esc(error.message)+'</p>';
   }
+}
+function imagePreviews(files) {
+  return files.map(file=>{
+    const src='/api/attachment/'+esc(file.id)+'?preview=1';
+    return '<a href="'+src+'" target="_blank" rel="noopener" title="Abrir '+esc(file.name)+'"><img src="'+src+
+      '" alt="'+esc(file.name)+'" loading="lazy" decoding="async"></a>';
+  }).join('');
 }
 function historyLines(logs) {
   return logs.length?'<ol class="mini-history">'+logs.map(l=>'<li><p>'+esc(l.message)+'</p><small>'+esc(person(l.actor)+' · '+dateLabel(l.at))+'</small></li>').join('')+'</ol>':'<p class="subtle">Nenhum registro disponível.</p>';
@@ -808,7 +870,7 @@ function share(a,kind) {
   openModal(transfer?'Transferir atendimento':'Convidar para compromisso',
     '<p class="modal-lead">'+esc(a.title)+'</p><form data-form="share" data-id="'+esc(a.id)+'" data-version="'+a.version+'" data-kind="'+kind+'" class="form-grid">'+
     selectField('recipient','Destinatário',people(own()),'','required')+selectField('priority','Prioridade',state.priorities,a.priority||'Normal')+
-    (transfer?scheduleFields(a.start,a.end)+textField('due','Prazo de conclusão','','type="date"')+textarea('done','O que já foi realizado')+
+    (transfer?scheduleFields(a.start,a.end)+(a.category==='task'?'':textField('due','Prazo de conclusão','','type="date"'))+textarea('done','O que já foi realizado')+
       '<label class="full">O que ainda precisa ser feito<textarea name="remaining" maxlength="4000" rows="3" required></textarea></label>':'')+
     textarea('note',transfer?'Orientações importantes':'Mensagem')+filesField+endForm(transfer?'Enviar transferência':'Enviar convite')+'</form>');
 }
@@ -819,7 +881,7 @@ function requestDetail(r) {
   const info=[['De',person(r.sender)],['Para',requestRecipient(r)],['Cliente',r.client],['Horário sugerido',schedule],['Prioridade',r.priority],['Status',requestStatus(r)],['Enviada em',dateLabel(r.created)],['Prazo',r.due?r.due.split('-').reverse().join('/'):'']];
   openModal(r.kind+' · '+r.title,'<dl class="detail-grid">'+info.filter(([,v])=>v).map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
     [['Descrição',r.draft?.description],['Observações',r.draft?.notes],['Realizado',r.done],['A fazer',r.remaining],['Orientações',r.note]].filter(([,v])=>v).map(([k,v])=>'<h3>'+k+'</h3><p class="preserve">'+esc(v)+'</p>').join('')+
-    (r.files?.length && !['Recusada','Finalizada'].includes(r.status)?'<h3>Anexos compartilhados</h3><div class="file-list">'+r.files.map(f=>'<a href="/api/attachment/'+esc(f.id)+'">'+icon('download',16)+esc(f.name)+'</a>').join('')+'</div>':'')+
+    (r.files?.length && !['Recusada','Finalizada'].includes(r.status)?'<h3>Anexos compartilhados</h3><div class="observation-images">'+imagePreviews(r.files.filter(f=>f.preview))+'</div><div class="file-list">'+r.files.map(f=>'<a href="/api/attachment/'+esc(f.id)+'">'+icon('download',16)+esc(f.name)+'</a>').join('')+'</div>':'')+
     (r.decisions?.length?'<h3>Respostas e observações</h3><ol class="mini-history">'+r.decisions.map(d=>'<li><p>'+esc(({ accept:'Aceite',decline:'Recusa',propose:'Sugestão de horário',note:'Observação' })[d.answer]+(d.note?' · '+d.note:''))+'</p><small>'+esc(person(d.actor)+' · '+dateLabel(d.at))+'</small></li>').join('')+'</ol>':'')+
     '<div class="button-row detail-actions">'+(canClaim(r)?button('claim-task','Assumir tarefa','check','primary',idAttr(r.id)+(net==='Offline'?' disabled':'')):'')+
     (pending||proposed?button('reply','Aceitar','check','primary',idAttr(r.id)+' data-answer="accept"')+
@@ -865,8 +927,32 @@ function searchResult(term) {
 }
 function notices() {
   openModal('Notificações',
-    (state.notifications.length?'<div class="button-row modal-buttons">'+button('seen','Marcar todas como lidas','check')+'</div><div class="notices">'+state.notifications.map(n=>'<div class="notice '+(!n.seen?'unread':'')+'">'+icon('bell',18)+'<div><strong>'+esc(n.message)+'</strong><small>'+esc(dateLabel(n.at))+'</small></div></div>').join('')+'</div>':
+    (state.notifications.length?'<div class="button-row modal-buttons">'+button('seen','Marcar todas como lidas','check')+'</div><div class="notices">'+state.notifications.map(n=>{
+      const classes='notice'+(n.seen?'':' unread');
+      const content=icon('bell',18)+'<span><strong>'+esc(n.message)+'</strong><small>'+esc(dateLabel(n.at))+'</small></span>';
+      return n.taskRequest?'<button class="'+classes+' notice-link" type="button" data-action="notified-task"'+idAttr(n.taskRequest)+'>'+
+        content+icon('right',17)+'</button>':'<div class="'+classes+'">'+content+'</div>';
+    }).join('')+'</div>':
       blank('bell','Nenhuma notificação','As novidades da equipe aparecem aqui.')));
+}
+async function openNotifiedTask(id) {
+  await refresh();
+  if (!own()) return;
+  const notice=state.notifications.find(item=>item.taskRequest===id);
+  const request=state.requests.find(item=>item.kind===teamDelegation&&item.id===id);
+  if (notice&&!notice.seen&&net!=='Offline') {
+    void operation('seen',{id:notice.id}).catch(()=>{});
+  }
+  if (request?.recipient===own()&&request.appointment) return detail(request.appointment);
+  if (request) return requestDetail(request);
+  openModal('Tarefa indisponível',notice?
+    '<p>Outro colaborador já assumiu esta tarefa.</p>':'<p>Esta tarefa não está disponível para sua conta.</p>');
+}
+function openTaskFromLink() {
+  const id=/^#tarefa=([0-9a-f-]{36})$/i.exec(location.hash)?.[1];
+  if (!id||!own()) return;
+  history.replaceState(null,'',location.pathname+location.search);
+  void openNotifiedTask(id).catch(error=>announce(error.message,'error'));
 }
 function syncPanel() {
   openModal('Conexão e sincronização',
@@ -878,7 +964,7 @@ function syncPanel() {
 function profileForm(u) {
   const noFill='data-lpignore="true" data-1p-ignore data-bwignore data-protonpass-ignore="true"';
   const usernameAttrs='required minlength="3" maxlength="40" autocomplete="off" '+noFill;
-  const passwordAttrs='type="password" autocomplete="new-password" minlength="10" '+noFill+(u?'':' required');
+  const passwordAttrs='type="password" autocomplete="new-password" minlength="4" '+noFill+(u?'':' required');
   openModal(u?'Editar colaborador':'Novo colaborador','<form data-form="user" data-id="'+esc(u?.id||'')+'" class="form-grid" autocomplete="off">'+
     textField('name','Nome',u?.name,'required maxlength="80"')+(u?
       '<div><div class="form-static identity-current"><span>Usuário</span><strong>'+esc(u.username)+'</strong>'+button('change-username','Alterar usuário','','inline')+'</div>'+
@@ -1029,8 +1115,10 @@ async function action(element,event) {
     }
     case 'suggest': {
       const form=element.form;
-      const d=form.elements.start.value.slice(0,10)||civil(date), p=form.elements.owner?.value||own();
-      const [start,end]=suggested(d,p);
+      const d=form.elements.start.value.slice(0,10)||civil(date), owner=form.elements.owner?.value||own();
+      const time=suggested(d,owner===teamOwner?own():owner);
+      if (!time) throw new Error('Nenhum horário livre na jornada selecionada.');
+      const [start,end]=time;
       form.elements.start.value=start;
       form.elements.endDate.value=end.slice(0,10);
       form.elements.endTime.value=end.slice(11);
@@ -1059,6 +1147,7 @@ async function action(element,event) {
     case 'reply': return replyForm(request,element.dataset.answer);
     case 'search': return findModal();
     case 'notifications': return notices();
+    case 'notified-task': return openNotifiedTask(id);
     case 'seen': await operation('seen',{}); return notices();
     case 'clear-filter': filter={};return render('.page-results');
     case 'user': return profileForm(state.users.find(u=>u.id===id));
@@ -1113,8 +1202,8 @@ async function action(element,event) {
       return openModal('Backup criado','<p>Cópia salva no servidor.</p><p class="address">'+esc(data.path)+'</p>');
     }
     case 'password': return openModal('Alterar senha','<form class="form-grid" data-form="password">'+textField('current','Senha atual','','type="password" required autocomplete="current-password"')+
-      textField('password','Nova senha','','type="password" minlength="10" required autocomplete="new-password"')+
-      textField('confirmPassword','Confirmar nova senha','','type="password" minlength="10" required autocomplete="new-password"')+endForm('Alterar senha')+'</form>');
+      textField('password','Nova senha','','type="password" minlength="4" required autocomplete="new-password"')+
+      textField('confirmPassword','Confirmar nova senha','','type="password" minlength="4" required autocomplete="new-password"')+endForm('Alterar senha')+'</form>');
     case 'export': return download(id);
     case 'logout': await api('logout',{});if(modal.open)modal.close();return refresh();
     case 'server-switch':
@@ -1199,7 +1288,7 @@ async function submit(form) {
     await api('login',{ username:data.username,password:data.password });
     registrationSent=false;
     await refresh();
-    if (own()) connect();
+    if (own()) {connect();openTaskFromLink();}
     return;
   }
   if (type==='connect') {
@@ -1463,13 +1552,14 @@ window.addEventListener('online',()=>{ if (own())void refresh(); });
 window.addEventListener('resize',hideNavHint);
 window.addEventListener('scroll',hideNavHint,{capture:true,passive:true});
 window.addEventListener('focus',()=>{ if (own())void refresh(); });
+window.addEventListener('hashchange',openTaskFromLink);
 async function boot() {
   try {
     const health=await api('health');
     loginView=health.setup?'setup':'login';
     if(health.setup){net='Conectado';render();return;}
     await refresh();
-    if(own())connect();
+    if(own()){connect();openTaskFromLink();}
   } catch(error) {
     if(error.offline){loginView='connect';await refresh();if(own())connect();}
     else{loginView='connect';render();announce(error.message,'error');}

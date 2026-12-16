@@ -185,6 +185,9 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .timeline-hours,.day-column {position:relative;min-width:0;height:var(--body-height)}
 .timeline-hours span {position:absolute;right:11px;transform:translateY(-50%);font-size:.79rem;color:var(--muted);font-variant-numeric:tabular-nums}
 .day-column {border-bottom:1px solid var(--line)}
+.availability-band {position:absolute;inset-inline:0;z-index:1;pointer-events:none;overflow:hidden;background:color-mix(in srgb,var(--muted) 9%,transparent);color:var(--muted);font-size:.71rem}
+.availability-band.lunch {background:color-mix(in srgb,var(--blue) 8%,transparent);border-block:1px dashed color-mix(in srgb,var(--blue) 27%,transparent)}
+.availability-band span {display:block;padding:3px 7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .multi .day-column {border-left:1px solid var(--line)}
 .time-slot {display:block;width:100%;position:absolute;left:0;border:0;border-top:1px solid var(--line);padding:0;background:transparent}
 .time-slot:not(:disabled):hover {background:color-mix(in srgb,var(--blue) 5%,transparent)}
@@ -375,6 +378,8 @@ label,.form-static {display:grid;gap:4px;color:var(--muted);font-size:.78rem;fon
 .timeline-dated {padding-block:4px;border-bottom:1px solid var(--line)}
 .timeline-dated>div {min-width:0;padding-inline:3px}
 .timeline-dated>span {align-self:center;padding-inline:2px;color:var(--muted);font-size:.72rem}
+.timeline-pending {background:color-mix(in srgb,#f59e0b 8%,transparent)}
+.urgent-badge {display:inline-block;flex:none;padding:2px 6px;border-radius:5px;background:#ffebd5;color:#8b2f09;font-size:.7rem;font-weight:700;line-height:1.45;white-space:nowrap}
 input:not([type="checkbox"]),textarea,select {color:var(--text);background:var(--surface);padding:7px 9px;min-height:37px;border:1px solid var(--line);border-radius:7px;width:100%;min-width:0;font-size:.86rem}
 textarea {resize:vertical}
 input[type="color"] {padding:4px}
@@ -402,6 +407,7 @@ legend {font-size:.78rem;font-weight:650}
 .file-list a {display:flex;align-items:center;gap:6px;font-size:.82rem;overflow-wrap:anywhere}
 .observation-images {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:8px;margin-top:8px}
 .observation-images:empty {display:none}
+.observation-images:not(:empty)+.file-list {margin-top:8px}
 .observation-images a {
   display:grid;place-items:center;min-width:0;padding:5px;border:1px solid var(--line);border-radius:9px;background:var(--soft);
 }
@@ -420,6 +426,9 @@ legend {font-size:.78rem;font-weight:650}
 .modal-buttons {margin:0 0 8px}
 .notice,.queue-item {padding:8px;border-bottom:1px solid var(--line);font-size:.84rem}
 .notice {display:flex;gap:9px;align-items:center}
+.notice-link {width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;color:inherit;text-align:left}
+.notice-link:hover {background:var(--soft)}
+.notice-link>span {flex:1}
 .notice.unread {background:var(--soft);color:color-mix(in srgb,var(--blue) 55%,var(--text));border-radius:5px}
 .notice small {display:block;color:var(--muted)}
 .queue-item .button-row {margin-top:7px}

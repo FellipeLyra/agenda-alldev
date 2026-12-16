@@ -79,11 +79,14 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     await fellipe.action('reviewAccount',{id:pending.id,decision:'approve'});
     const marta=await guest.login('marta');
     assert.equal(marta.role,'member');
-    const changed='Senha nova descartável';
+    const changed='v2z4';
     assert.equal((await fellipe.operation('user',{id:marta.id,name:marta.name,role:'member',password:changed,confirmPassword:'errada'})).status,400);
     await fellipe.action('user',{id:marta.id,name:marta.name,role:'member',password:changed,confirmPassword:changed});
     assert.equal((await guest.call('login',{username:'marta',password:changed})).status,200);
     assert.equal((await guest.ok('state')).me.username,'marta');
+    assert.equal((await guest.operation('password',{current:changed,password:'123',confirmPassword:'123'})).status,400);
+    await guest.action('password',{current:changed,password:'w3x5',confirmPassword:'w3x5'});
+    await guest.ok('login',{username:'marta',password:'w3x5'});
   });
 
   await t.test('tentativas incorretas não bloqueiam um login válido',async()=>{
@@ -142,7 +145,11 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
       assert.deepEqual(entry.files.map(file=>file.name),['orientacoes.txt','adendo.txt']);
       assert.equal(await (await recipient.attachment(entry.files[0].id)).text(),'Instruções de teste');
       assert.equal(state.appointments.some(a=>a.title===task.title),false);
-      assert.equal(state.notifications.filter(n=>n.message==='Fellipe criou uma tarefa para a equipe · Conferir os pedidos').length,1);
+      const notices=state.notifications.filter(n=>n.taskRequest===id);
+      assert.equal(notices.length,1);
+      assert.equal(notices[0].message,'Fellipe criou uma tarefa para a equipe · Conferir os pedidos');
+      await recipient.action('seen',{id:notices[0].id});
+      assert.equal((await recipient.ok('state')).notifications.find(n=>n.id===notices[0].id).seen,1);
     }
     const results=await Promise.all([joao,rita].map(recipient=>recipient.operation('claimTask',{id})));
     assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
@@ -165,6 +172,22 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     assert.deepEqual(creator.requests.find(r=>r.id===id).decisions.map(decision=>decision.answer),['note','accept']);
     assert.equal(creator.appointments.filter(a=>a.title===task.title).length,1);
     assert.ok(creator.notifications.some(n=>n.message.includes('assumiu a tarefa · Conferir os pedidos')));
+  });
+
+  await t.test('anexos compartilhados antigos ganham prévia sem alterar o download',async()=>{
+    const file={name:'imagem-colada.png',content:'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNUyt3HwMDAxAAGAA8qAVHEnumcAAAAAElFTkSuQmCC'};
+    const id=await fellipe.action('send',{kind:'Atribuição',recipient:member.id,category:'task',title:'Atribuição com imagem',files:[file],due:'2030-01-08'});
+    const db=new DatabaseSync(join(dir,'agenda.sqlite'));
+    try {
+      db.prepare("UPDATE activity_requests SET data=json_remove(data,'$.files[0].preview') WHERE id=?").run(id);
+    } finally { db.close(); }
+    const request=(await joao.ok('state')).requests.find(r=>r.id===id);
+    assert.equal(request.due,'');
+    const [image]=request.files;
+    assert.equal(image.preview,true);
+    assert.equal((await joao.attachment(image.id,true)).headers.get('content-type'),'image/png');
+    assert.match((await joao.attachment(image.id)).headers.get('content-disposition'),/^attachment/);
+    await joao.action('reply',{id,answer:'decline'});
   });
 
   await t.test('colunas do Kanban são status compartilhados entre todos os tipos de agendamento',async()=>{

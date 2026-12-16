@@ -2,10 +2,11 @@
 
 ## Minha agenda
 
-Entre com sua conta de colaborador. Se ainda precisar de acesso, clique em **Criar conta** e aguarde a aprovação em **Configurações → Colaboradores**. A agenda pessoal mostra seus compromissos, atividades aceitas e reuniões compartilhadas em que você participa.
+Entre com sua conta de colaborador. Se ainda precisar de acesso, clique em **Criar conta**, defina uma senha de pelo menos quatro caracteres e aguarde a aprovação em **Configurações → Colaboradores**. A agenda pessoal mostra seus compromissos, atividades aceitas e reuniões compartilhadas em que você participa.
 
 - Clique em **Novo agendamento**, pressione **N** ou clique em um horário vazio. Informe o título e o tipo. O formulário sugere um horário livre. Para registrar só a data, marque **Sem horário definido** e escolha a data.
 - Use as setas e o botão **Hoje** para navegar. Clique na data central para ir a uma data específica. Alterne entre **Dia**, **Semana**, **Mês** e **Lista**.
+- Atividades de dias anteriores que continuam abertas aparecem em **Pendências** na agenda de hoje com a marca **Urgente**. Tarefas internas aparecem também nos dias seguintes enquanto estiverem abertas, mesmo quando foram criadas sem data. A pendência usa o mesmo registro e preserva o horário original. Ao concluir ou cancelar, ela sai das pendências.
 - Arraste um compromisso no modo Dia ou Semana para mover seu horário. Arraste sua borda inferior para mudar a duração. Pelo teclado, foque a borda e use as setas para ajustar 15 minutos. A alternativa pelo menu é **Reagendar**.
 - Em caso de sobreposição, a Agenda mostra quais compromissos estão no mesmo horário. Você pode ajustar o horário ou confirmar.
 - Em **Observações, anexos e outros detalhes**, escreva observações, selecione arquivos ou cole imagens no campo de texto com **Ctrl+V**. É possível criar até 24 ocorrências diárias, semanais ou quinzenais. Os horários são avaliados juntos antes de gravar as ocorrências.
@@ -16,7 +17,7 @@ Entre com sua conta de colaborador. Se ainda precisar de acesso, clique em **Cri
 
 Selecione quem você deseja consultar. A opção **Comparar com minha agenda** mostra, lado a lado, as duas agendas do dia selecionado. Compromissos pessoais e agendas marcadas como privadas aparecem como **Ocupado** aos demais colaboradores. Os dados internos ficam visíveis aos envolvidos.
 
-No seletor **Colaborador**, escolha **Toda a equipe** para ver os horários do dia de todos os colaboradores ativos, lado a lado. Sua agenda continua editável. As agendas dos colegas ficam disponíveis para consulta, conforme as permissões de acesso.
+No seletor **Colaborador**, escolha **Toda a equipe** para ver os horários do dia de todos os colaboradores ativos, lado a lado. Cada coluna mostra o almoço e a jornada do colaborador. Sua agenda continua editável. As agendas dos colegas ficam disponíveis para consulta, conforme as permissões de acesso.
 
 ## Atribuição, transferência e convite
 
@@ -30,15 +31,15 @@ Na Caixa de Entrada, abra uma solicitação e selecione **Aceitar**, **Recusar**
 
 Administradores podem publicar uma tarefa aberta de duas formas. Em **Novo agendamento**, selecione **Toda a equipe — primeiro a assumir** no campo **Responsável**. Na **Caixa de Entrada**, use **Delegar à equipe**. Os demais colaboradores e administradores ativos recebem uma notificação com o nome de quem publicou e o título da tarefa. Em **Disponíveis**, a primeira pessoa que clicar em **Assumir tarefa** fica com ela na agenda. Sem data e hora definidas, a tarefa aparece no dia em que for assumida, na faixa **Sem horário**. O administrador pode acompanhar quem assumiu em **Enviadas**.
 
-Em **Adicionar observação**, você pode anexar arquivos e colar imagens. Os anexos enviados com uma tarefa de equipe ficam visíveis para quem pode assumi-la e acompanham a tarefa quando ela entra na Agenda.
+Clique na notificação para abrir os detalhes da tarefa e selecione **Assumir tarefa**. Em **Adicionar observação**, você pode anexar arquivos e colar imagens. A Caixa de Entrada mostra a prévia das imagens nos detalhes da solicitação e oferece o download dos arquivos compartilhados. Os anexos enviados com uma tarefa de equipe ficam visíveis para quem pode assumi-la e acompanham a tarefa quando ela entra na Agenda.
 
 ## Atendimentos e preferências
 
 A página **Atendimentos** separa itens agendados de atividades sem horário e permite combinar filtros de cliente, responsável, status, prioridade, tipo e período. Você pode editar o status no formulário ou concluir diretamente pelo menu do compromisso.
 
-Ao agendar, a data e a hora de término são opcionais. Deixe as duas em branco para marcar apenas o início, sem reservar um intervalo. Se preencher só a hora, a Agenda usa o dia do início. Se preencher só a data, o compromisso ocupa até o fim do dia escolhido.
+Ao agendar, a data e a hora de término são opcionais. Deixe as duas em branco para marcar apenas o início. A Agenda desenha o cartão com tamanho mínimo equivalente a 15 minutos, sem reservar esse intervalo. Se preencher só a hora, a Agenda usa o dia do início. Se preencher só a data, o compromisso ocupa até o fim do dia escolhido.
 
-Em **Configurações**, ajuste a jornada, os dias úteis, o almoço, a duração padrão, a visualização inicial e o tema. Ative a opção de notificações do sistema e conceda a permissão solicitada pelo navegador. Use o seletor de disponibilidade no rodapé para indicar **Disponível**, **Ocupado** ou **Ausente**.
+Em **Configurações**, cada pessoa ajusta a jornada, os dias úteis, o almoço, a duração padrão, a visualização inicial e o tema. Para usar um horário de saída específico aos sábados, marque **Sáb** e informe **Fim da jornada no sábado**. Em branco, a Agenda usa o fim da jornada padrão. Ative a opção de notificações do sistema e conceda a permissão solicitada pelo navegador. Use o seletor de disponibilidade no rodapé para indicar **Disponível**, **Ocupado** ou **Ausente**.
 
 ## Kanban
 

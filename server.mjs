@@ -64,7 +64,7 @@ const user = (id) => {
   const row = one('SELECT id,username,data FROM users WHERE id=?', id);
   return row && { id: row.id, username: row.username, ...parse(row.data) };
 };
-const defaults = { start:'08:00', end:'18:00', lunchStart:'12:00', lunchEnd:'13:00', days:[1,2,3,4,5], duration:60, view:'Dia', theme:'Claro', presence:'Disponível', native:false, sounds:false, private:false };
+const defaults = { start:'08:00', end:'18:00', saturdayEnd:'', lunchStart:'12:00', lunchEnd:'13:00', days:[1,2,3,4,5], duration:60, view:'Dia', theme:'Claro', presence:'Disponível', native:false, sounds:false, private:false };
 const settings = (id) => ({ ...defaults, ...parse(one('SELECT data FROM user_settings WHERE user_id=?', id)?.data || '{}') });
 const clients = new Map();
 const registrationRates = new Map();
@@ -82,7 +82,7 @@ function accountFields(data, editing = false) {
   const name = clean(data.name, 80), username = clean(data.username, 40).toLowerCase();
   const password = clean(data.password, 256);
   required(name && /^[a-z0-9._-]{3,40}$/.test(username), 'Informe um nome e um usuário válido.');
-  required((editing && !password) || password.length >= 10, 'A senha precisa ter pelo menos 10 caracteres.');
+  required((editing && !password) || password.length >= 4, 'A senha precisa ter pelo menos 4 caracteres.');
   return { name,username,password };
 }
 function saveUser(data, id) {
@@ -211,7 +211,7 @@ function attachments(id, files, pendingRequest=false) {
     required(clean(f.name, 180) && typeof f.content === 'string', 'Anexo inválido.');
     const bytes = Buffer.from(f.content, 'base64');
     required(bytes.length > 0 && bytes.length <= 5 * 1024 ** 2, 'Cada anexo deve ter até 5 MB.');
-    const file={ id:randomUUID(),name:clean(f.name,180),size:bytes.length };
+    const file={ id:randomUUID(),name:clean(f.name,180),size:bytes.length,preview:Boolean(imagePreviewType(bytes)) };
     const table=pendingRequest?'request_attachments':'attachments';
     run('INSERT INTO '+table+' VALUES (?,?,?,?)', file.id, id, file.name, bytes);
     added.push(file);
@@ -268,7 +268,7 @@ function send(u, d) {
   if (d.kind === 'Transferência') required(clean(d.remaining), 'Informe o que ainda precisa ser feito.');
   const id = randomUUID();
   const record = { kind:d.kind, ...time, title:a?.title ?? draft.title, client:a?.client ?? draft.client, draft,
-    note:clean(d.note), done:clean(d.done), remaining:clean(d.remaining), due:clean(d.due,10),
+    note:clean(d.note), done:clean(d.done), remaining:clean(d.remaining), due:(a??draft).category==='task'?'':clean(d.due,10),
     priority:priorities.includes(d.priority) ? d.priority : a?.priority || 'Normal', created:now(), originalStatus:a?.status };
   run('INSERT INTO activity_requests VALUES (?,?,?,?,?,?)', id, a?.id || null, u.id, recipient.id, 'Pendente', json(record));
   if (d.files?.length) {
@@ -293,7 +293,7 @@ function publishTeamTask(u,d) {
   const time=categoryStart(d);
   const id=randomUUID();
   const record={kind:teamDelegation,...time,title:draft.title,client:draft.client,draft,
-    due:clean(d.due,10),priority:draft.priority,created:now()};
+    priority:draft.priority,created:now()};
   run('INSERT INTO activity_requests VALUES (?,?,?,?,?,?)',id,null,u.id,null,'Pendente',json(record));
   if (d.files?.length) {
     record.files=attachToRequest({id},d.files);
@@ -448,10 +448,15 @@ function change(u,d) {
 }
 function state(u) {
   const statuses=appointmentStatuses();
-  const roster = query('SELECT id,username,data FROM users ORDER BY username').map(row => ({ id:row.id, username:row.username, ...parse(row.data), presence:settings(row.id).presence }));
+  const seeTeam=u.role==='admin'||u.teamAccess!==false;
+  const roster=query('SELECT id,username,data FROM users ORDER BY username').map(row=>{
+    const {start,end,saturdayEnd,lunchStart,lunchEnd,days,duration,presence}=settings(row.id);
+    return {id:row.id,username:row.username,...parse(row.data),presence,
+      ...(seeTeam||row.id===u.id?{workHours:{start,end,saturdayEnd,lunchStart,lunchEnd,days,duration}}:{})};
+  });
   const appointments = query('SELECT * FROM appointments ORDER BY start,id').map(decode).flatMap(a => {
     if (involved(a,u.id)) return [{ ...a, participants:members(a.id), writable:a.owner === u.id }];
-    if ((!a.start && !a.dateOnly) || terminal(a) || (u.role !== 'admin' && u.teamAccess === false)) return [];
+    if ((!a.start && !a.dateOnly) || terminal(a) || !seeTeam) return [];
     const hidden = settings(a.owner).private || a.category === 'personal';
     return [{ id:a.id, owner:a.owner, start:a.start, end:a.end, dateOnly:a.dateOnly, title:hidden ? 'Ocupado' : a.title, category:hidden ? 'personal' : a.category, status:hidden ? '' : a.status, participants:members(a.id), restricted:true }];
   });
@@ -459,6 +464,13 @@ function state(u) {
     OR (recipient IS NULL AND status='Pendente' AND json_extract(data,'$.kind')=?)
     ORDER BY rowid DESC`,u.id,u.id,teamDelegation).map(row=>{
       const r=requestRecord(row);
+      if (!['Recusada','Finalizada'].includes(r.status)) r.files=r.files?.map(file=>{
+        if (Object.hasOwn(file,'preview')) return file;
+        const table=r.appointment?'attachments':'request_attachments';
+        const stored=one('SELECT substr(content,1,12) AS header FROM '+table+' WHERE id=? AND '+(r.appointment?'appointment':'request')+'=?',
+          file.id,r.appointment||r.id);
+        return {...file,preview:Boolean(stored&&imagePreviewType(stored.header))};
+      });
       if (r.kind===teamDelegation&&!r.recipient&&r.sender!==u.id) {
         r.draft={...r.draft};
         delete r.draft.notes;
@@ -469,7 +481,11 @@ function state(u) {
     accountRequests:u.role==='admin'?query('SELECT id,username,name,requested_at FROM account_requests ORDER BY requested_at'):[],
     categories:query('SELECT * FROM categories ORDER BY rowid').map(row => ({ id:row.id,...parse(row.data) })),
     appointments, requests,
-    notifications:query('SELECT id,at,message,seen FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 100',u.id),
+    notifications:query('SELECT id,at,message,seen,dedupe FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 100',u.id)
+      .map(({dedupe,...notice})=>{
+        const taskRequest=/^team-task:([0-9a-f-]{36})$/i.exec(dedupe||'')?.[1];
+        return taskRequest?{...notice,taskRequest}:notice;
+      }),
     history:query('SELECT * FROM activity_logs ORDER BY id DESC LIMIT 2000').filter(l => { const a = appointments.find(x => x.id === l.appointment); return a && !a.restricted; }).slice(0,300),
     statuses, taskStatuses:statuses, priorities };
 }
@@ -507,11 +523,21 @@ function act(u,op) {
     case 'claimTask': return claimTeamTask(u,d);
     case 'reply': return reply(u,d);
     case 'requestNote': return requestNote(u,d);
-    case 'seen': run('UPDATE notifications SET seen=1 WHERE user_id=?',u.id); return true;
+    case 'seen':
+      if (Object.hasOwn(d,'id')) {
+        required(Number.isSafeInteger(d.id)&&d.id>0,'Notificação inválida.');
+        run('UPDATE notifications SET seen=1 WHERE user_id=? AND id=?',u.id,d.id);
+      } else run('UPDATE notifications SET seen=1 WHERE user_id=?',u.id);
+      return true;
     case 'settings': {
       const p = { ...settings(u.id) };
       for (const k of ['start','end','lunchStart','lunchEnd']) if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(d[k])) p[k] = d[k];
+      if (Object.hasOwn(d,'saturdayEnd')) {
+        required(d.saturdayEnd===''||/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(d.saturdayEnd),'Informe um horário de saída válido para sábado.');
+        p.saturdayEnd=d.saturdayEnd;
+      }
       required(p.start < p.end && p.lunchStart <= p.lunchEnd,'Confira os horários da jornada.');
+      required(!p.saturdayEnd||p.start<p.saturdayEnd,'A saída no sábado deve ser depois do início da jornada.');
       if (Number.isInteger(d.duration) && d.duration >= 5 && d.duration <= 480) p.duration = d.duration;
       if (Array.isArray(d.days) && d.days.every(x => Number.isInteger(x) && x >= 0 && x <= 6)) p.days = [...new Set(d.days)];
       for (const [k,values] of Object.entries({ view:['Dia','Semana','Mês','Lista'], theme:['Claro','Escuro'], presence:['Disponível','Ocupado','Ausente'] })) if (values.includes(d[k])) p[k] = d[k];
@@ -524,7 +550,7 @@ function act(u,op) {
       const calculated = secret(clean(d.current,256),Buffer.from(old.split(':')[0],'hex'));
       required(timingSafeEqual(Buffer.from(old),Buffer.from(calculated)),'A senha atual está incorreta.');
       const next = clean(d.password,256);
-      required(next.length >= 10,'A nova senha precisa ter pelo menos 10 caracteres.');
+      required(next.length >= 4,'A nova senha precisa ter pelo menos 4 caracteres.');
       required(d.password===d.confirmPassword,'As senhas não coincidem.');
       run('UPDATE users SET password=? WHERE id=?',secret(next),u.id);
       run('DELETE FROM sessions WHERE user_id=?',u.id);

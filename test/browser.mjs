@@ -106,6 +106,7 @@ try{
 
   const auth=await call('login',{username:'fellipe',password});
   const make=(type,data)=>call('operation',{id:randomUUID(),type,data},auth.cookie);
+  const adminId=(await call('state',undefined,auth.cookie)).body.me.id;
   const joao=(await make('user',{name:'João',username:'joao',password,role:'member'})).body.result;
   await click('[data-action="new"]');
   await fill({title:'Atendimento – Cliente A',client:'Cliente A',start:'2030-01-08T09:00',endTime:'10:00'});
@@ -151,12 +152,72 @@ try{
     const data=(await call('state',undefined,auth.cookie)).body;
     assert.equal(data.appointments.find(a=>a.title===title)?.end,expected);
   }
-  await page.locator('.event-open').filter({hasText:'Compromisso sem término'}).click();
+  const noEndCard=page.locator('.event-card').filter({hasText:'Compromisso sem término'});
+  assert.ok((await noEndCard.boundingBox()).height>=32);
+  await noEndCard.locator('.event-open').click();
   await click('dialog [data-action="edit"]');
   assert.equal(await page.getByLabel('Data de término (opcional)').inputValue(),'');
   assert.equal(await page.getByLabel('Hora de término (opcional)').inputValue(),'');
   await click('dialog [data-action="close"]');
   console.log('✓ Agendamento sem término, com só a hora ou só a data');
+
+  const image={name:'imagem-colada.png',content:'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNUyt3HwMDAxAAGAA8qAVHEnumcAAAAAElFTkSuQmCC'};
+  const delegated=(await make('send',{kind:'Delegação geral',category:'task',title:'Revisar imagem',files:[image]})).body.result;
+  const coworker=await browser.newPage({timezoneId:'America/Sao_Paulo'});
+  coworker.on('pageerror',error=>errors.push(error.message));
+  try {
+    await coworker.goto(origin+'/#tarefa='+delegated);
+    await coworker.getByLabel('Usuário').fill('joao');
+    await coworker.getByLabel('Senha',{exact:true}).fill(password);
+    await coworker.getByRole('button',{name:'Entrar',exact:true}).click();
+    const panel=coworker.getByRole('dialog');
+    await panel.getByRole('heading',{name:/Revisar imagem/}).waitFor();
+    const preview=panel.getByRole('img',{name:'imagem-colada.png'});
+    await preview.waitFor();
+    await preview.evaluate(img=>img.decode());
+    assert.equal(await preview.evaluate(img=>img.naturalWidth),2);
+    assert.match(await panel.getByRole('link',{name:'imagem-colada.png',exact:true}).last().getAttribute('href'),/^\/api\/attachment\/[a-f0-9-]+$/);
+    await panel.getByRole('button',{name:'Fechar'}).click();
+    await coworker.locator('[data-action="notifications"]').click();
+    await panel.getByRole('button',{name:/Fellipe criou uma tarefa para a equipe · Revisar imagem/}).click();
+    await panel.getByRole('button',{name:'Assumir tarefa'}).click();
+    await until(async()=>Boolean((await call('state',undefined,peer.cookie)).body.appointments.find(a=>a.title==='Revisar imagem'&&a.owner===joao)),'A tarefa não entrou na agenda pelo clique na notificação.');
+    console.log('✓ Notificação abre a tarefa, mostra a imagem e permite assumir nos detalhes');
+
+    await make('settings',{days:[1,2,3,4,5,6],saturdayEnd:'16:00',lunchStart:'12:00',lunchEnd:'13:00'});
+    await call('operation',{id:randomUUID(),type:'settings',data:{days:[1,2,3,4,5,6],saturdayEnd:'14:00',lunchStart:'11:00',lunchEnd:'12:00'}},peer.cookie);
+    await make('create',{title:'Tarefa de sexta',category:'task',dateOnly:'2030-01-11'});
+    await make('create',{title:'Reunião de sexta',category:'meeting',start:'2030-01-11T10:00'});
+    await make('create',{title:'Reunião concluída de sexta',category:'meeting',start:'2030-01-11T13:00',status:'Concluído'});
+    await page.clock.setFixedTime(new Date('2030-01-12T12:00:00-03:00'));
+    await click('[data-action="today"]');
+    const pending=page.locator('.timeline-pending');
+    await pending.getByRole('button',{name:'Tarefa de sexta, Urgente'}).waitFor();
+    await pending.getByRole('button',{name:'Reunião de sexta, Urgente'}).waitFor();
+    assert.equal(await pending.getByText('Reunião concluída de sexta').count(),0);
+    assert.equal(await page.locator('.event-open').getByText('Reunião de sexta').count(),0);
+    await pending.getByRole('button',{name:'Tarefa de sexta, Urgente'}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'Concluir',exact:true}).click();
+    await pending.getByRole('button',{name:'Tarefa de sexta, Urgente'}).waitFor({state:'detached'});
+    console.log('✓ Pendências passam para o dia seguinte como urgentes e somem ao concluir');
+
+    await click('[data-action="nav"][data-id="team"]');
+    await page.getByLabel('Colaborador',{exact:true}).selectOption('all');
+    const ownColumn=page.locator('.day-column[aria-label="Minha agenda"]');
+    const peerColumn=page.locator('.day-column[aria-label="João"]');
+    await ownColumn.getByText('Almoço · 12:00–13:00').waitFor();
+    await peerColumn.getByText('Almoço · 11:00–12:00').waitFor();
+    await peerColumn.getByText('Fora da jornada · 14:00').waitFor();
+    await click('[data-action="new"]');
+    await page.locator('dialog select[name="owner"]').selectOption(joao);
+    await fill({start:'2030-01-12T09:00'});
+    await click('dialog [data-action="suggest"]');
+    assert.equal(await page.locator('dialog input[name="start"]').inputValue(),'2030-01-12T12:00');
+    await click('dialog [data-action="close"]');
+    await click('[data-action="nav"][data-id="agenda"]');
+    await page.clock.setFixedTime(new Date());
+    console.log('✓ Cada coluna usa o almoço e a saída de sábado do próprio colaborador');
+  } finally { await coworker.close(); }
 
   await until(()=>evaluate('Boolean(navigator.serviceWorker.controller)'),'Service worker não assumiu o controle.');
   const port=new URL(origin).port;
@@ -165,7 +226,7 @@ try{
   await page.goto(origin+'/?offline=1');
   await until(()=>evaluate('document.querySelector("#network")?.innerText.includes("Offline")'),'A agenda em cache não abriu sem servidor.');
   await click('[data-action="new"]');
-  await fill({title:'Compromisso offline',start:'2030-01-08T11:00'});
+  await fill({title:'Compromisso offline',start:'2030-01-08T11:00',owner:adminId});
   await submit();
   await until(()=>evaluate('!document.querySelector("dialog").open'),'A alteração offline não entrou na fila.');
   await page.goto(origin+'/?offline=2');
