@@ -64,6 +64,7 @@ const finishLabel = a => a.end.length===10 ? a.end.split('-').reverse().join('/'
 const appointmentDateLabel = a => a.start ? dateLabel(a.start) : a.dateOnly ? dayMonth.format(new Date(a.dateOnly+'T12:00'))+' · Sem horário' : dateLabel('');
 const appointmentDate = a => a.start?.slice(0,10) || a.dateOnly || '';
 const compactTime = a => a.start ? a.start.slice(11,16)+(a.end?' – '+finishLabel(a):'') : 'Sem horário';
+const anyDeskLabel = a => !a.restricted&&a.anydesk?'AnyDesk '+a.anydesk:'';
 const completed = a => a?.status==='Concluído';
 const ended = a => a.status==='Cancelado'||completed(a);
 const completionLabel = a => a.category==='task'?'Concluída':'Concluído';
@@ -370,7 +371,7 @@ function layouts(list,d,scale) {
   const result = dayEvents(list,d).map(a=>{
     const item=segment(a,d);
     const duration=a.end?item.end-item.start:15;
-    const height=Math.max(a.end?25:36,duration*scale+(a.end?0:4));
+    const height=Math.max(anyDeskLabel(a)?60:a.end?25:36,duration*scale+(a.end?0:4));
     return {...item,height,visualEnd:item.start+(height-4)/scale};
   });
   let active = [], group = [], end = -1, count=1;
@@ -395,13 +396,15 @@ function eventCard(item,d,first,scale,compact,isReadOnly) {
   const badge=done ? completionStatus(a) : showStatus ? a.status :
     a.pending ? 'Pendente' : a.transferFrom ? 'Transferência' : a.participants?.length ? a.participants.length+1+' participantes' : a.status;
   const client=a.restricted?'':a.client;
+  const anydesk=anyDeskLabel(a);
   const time=compactTime(a);
   const style='--event:'+esc(c.color)+';--top:'+((start-first)*scale)+'px;--height:'+height+'px;--col:'+col+';--count:'+count;
   return '<div class="event-card '+(compact?'compact ':'')+(height<46?'short ':'')+(done?'completed':ended(a)?'ended':'')+'" style="'+style+'"'+idAttr(a.id)+' data-when="'+civil(d)+'"'+(editable&&a.end.length!==10?' draggable="true"':'')+'>'+
-    '<button class="event-open" data-action="detail"'+idAttr(a.id)+' aria-label="'+esc([a.title,client,time,badge].filter(Boolean).join(', '))+'">'+
+    '<button class="event-open" data-action="detail"'+idAttr(a.id)+' aria-label="'+esc([a.title,client,anydesk,time,badge].filter(Boolean).join(', '))+'">'+
     '<span class="event-icon">'+icon(a.transferFrom?'repeat':c.icon,22)+'</span><span class="event-text'+(client?' with-company':'')+'"><strong>'+esc(a.title)+'</strong>'+
     '<small><span class="event-time">'+esc(time)+(client?' · ':compact?'':' · '+esc(c.name))+'</span>'+
-    (client?'<span class="event-company" title="'+esc(client)+'">'+esc(client)+'</span>':'')+'</small></span>'+
+    (client?'<span class="event-company" title="'+esc(client)+'">'+esc(client)+'</span>':'')+'</small>'+
+    (anydesk?'<small class="event-access" title="'+esc(anydesk)+'">'+esc(anydesk)+'</small>':'')+'</span>'+
     (done?completionBadge(a):badge&&(!compact||showStatus)?
       '<span class="event-badge'+(showStatus?' appointment-status-badge':'')+'" title="'+esc(badge)+'">'+esc(badge)+'</span>':'')+'</button>'+
     (editable?iconButton('event-menu','more','Ações do compromisso',idAttr(a.id))+
@@ -461,11 +464,12 @@ function calendarChip(a,label,urgent=false) {
   const done=completed(a);
   const status=urgent?'Urgente':done?completionStatus(a):a.status;
   const client=a.restricted?'':a.client;
-  const caption=[label,client,status].filter(Boolean).join(', ');
+  const anydesk=anyDeskLabel(a);
+  const caption=[label,client,anydesk,status].filter(Boolean).join(', ');
   return '<button class="month-event'+(done?' completed':'')+'" data-action="detail"'+idAttr(a.id)+' style="--event:'+category(a.category).color+'"'+
     ' aria-label="'+esc(caption)+'" title="'+esc(caption)+'">'+
     (done?completionBadge(a):urgent?urgentBadge:'')+'<span class="chip-text"><span>'+esc(label)+'</span>'+
-    (client?'<small>'+esc(client)+'</small>':'')+'</span></button>';
+    (client?'<small>'+esc(client)+'</small>':'')+(anydesk?'<small>'+esc(anydesk)+'</small>':'')+'</span></button>';
 }
 function monthGrid(list) {
   return '<div class="month-grid">'+['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(n=>'<div class="month-label">'+n+'</div>').join('')+calendarMatrix(date).map(d=>{
@@ -479,7 +483,7 @@ function monthGrid(list) {
 function listRow(a,teamMode=false,urgent=isUrgent(a)) {
   const c=category(a.category);
   const done=completed(a);
-  return '<button class="list-row'+(done?' completed':'')+'" data-action="detail"'+idAttr(a.id)+'><span class="list-icon" style="--event:'+c.color+'">'+icon(c.icon,20)+'</span><span class="row-title"><strong>'+esc(a.title)+'</strong><small>'+esc([a.client,c.name,teamMode?person(a.owner):''].filter(Boolean).join(' · '))+'</small></span><span class="row-date">'+esc(appointmentDateLabel(a))+'</span>'+
+  return '<button class="list-row'+(done?' completed':'')+'" data-action="detail"'+idAttr(a.id)+'><span class="list-icon" style="--event:'+c.color+'">'+icon(c.icon,20)+'</span><span class="row-title"><strong>'+esc(a.title)+'</strong><small>'+esc([a.client,anyDeskLabel(a),c.name,teamMode?person(a.owner):''].filter(Boolean).join(' · '))+'</small></span><span class="row-date">'+esc(appointmentDateLabel(a))+'</span>'+
     (done?completionBadge(a):urgent?urgentBadge:'<span class="pill">'+esc(a.pending?'Pendente':a.status || 'Ocupado')+'</span>')+icon('right',17)+'</button>';
 }
 function agendaMain(all) {
@@ -774,6 +778,7 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,deleg
     '<div class="full">'+textField('title','Título',value.title,'placeholder="Ex. Atendimento ao cliente" autofocus maxlength="180" required')+'</div>'+
     (delegation?'<input type="hidden" name="category" value="task">':selectField('category','Tipo',state.categories.map(c=>[c.id,c.name]),type,'data-change="appointment-category"'))+
     textField('client','Cliente ou empresa',value.client,'maxlength="180"')+
+    '<div class="full">'+textField('anydesk','Acesso AnyDesk (opcional)',value.anydesk,'maxlength="80" placeholder="ID ou alias do AnyDesk" autocomplete="off"')+'</div>'+
     scheduleFields(value.start,value.end)+
     '<div class="full schedule-help">'+button('suggest','Sugerir horário livre','clock','inline')+'<label class="check-label"><input name="unscheduled" type="checkbox" data-change="unscheduled"'+checked(!value.start&&!value.end)+'> Sem horário definido</label></div>'+
     '<div class="full date-only-field" hidden>'+textField('dateOnly','Data (opcional)',value.dateOnly,'type="date" disabled')+'</div>'+
@@ -833,7 +838,7 @@ async function detail(id) {
   const c=category(a.category);
   const readonly=!a.writable || (page==='team' && team!==own() && !teamDayView());
   const carriedToday=carriedItems([a],new Date()).length>0 && lastScheduledDay(a);
-  const properties=[['Tipo',c.name],[carriedToday?'Horário original':'Horário',appointmentDateLabel(a)+(a.end?' até '+finishLabel(a):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Prioridade',isUrgent(a)?'Urgente':a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
+  const properties=[['Tipo',c.name],[carriedToday?'Horário original':'Horário',appointmentDateLabel(a)+(a.end?' até '+finishLabel(a):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Acesso AnyDesk',a.restricted?'':a.anydesk],['Prioridade',isUrgent(a)?'Urgente':a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
   openModal(a.title,
     '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+
       (label==='Status'&&completed(a)?completionBadge(a):label==='Prioridade'&&v==='Urgente'?urgentBadge:esc(v))+'</dd></div>').join('')+'</dl>'+
@@ -886,7 +891,7 @@ function requestDetail(r) {
   if (!r) throw new Error('Solicitação indisponível.');
   const pending=r.status==='Pendente'&&r.recipient===own(), proposed=r.status==='Horário sugerido'&&r.sender===own();
   const schedule=appointmentDateLabel({...r,dateOnly:r.draft?.dateOnly})+(r.end?' até '+finishLabel(r):'');
-  const info=[['De',person(r.sender)],['Para',requestRecipient(r)],['Cliente',r.client],['Horário sugerido',schedule],['Prioridade',r.priority],['Status',requestStatus(r)],['Enviada em',dateLabel(r.created)],['Prazo',r.due?r.due.split('-').reverse().join('/'):'']];
+  const info=[['De',person(r.sender)],['Para',requestRecipient(r)],['Cliente',r.client],['Acesso AnyDesk',r.draft?.anydesk],['Horário sugerido',schedule],['Prioridade',r.priority],['Status',requestStatus(r)],['Enviada em',dateLabel(r.created)],['Prazo',r.due?r.due.split('-').reverse().join('/'):'']];
   openModal(r.kind+' · '+r.title,'<dl class="detail-grid">'+info.filter(([,v])=>v).map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
     [['Descrição',r.draft?.description],['Observações',r.draft?.notes],['Realizado',r.done],['A fazer',r.remaining],['Orientações',r.note]].filter(([,v])=>v).map(([k,v])=>'<h3>'+k+'</h3><p class="preserve">'+esc(v)+'</p>').join('')+
     (r.files?.length && !['Recusada','Finalizada'].includes(r.status)?'<h3>Anexos compartilhados</h3><div class="observation-images">'+imagePreviews(r.files.filter(f=>f.preview))+'</div><div class="file-list">'+r.files.map(f=>'<a href="/api/attachment/'+esc(f.id)+'">'+icon('download',16)+esc(f.name)+'</a>').join('')+'</div>':'')+

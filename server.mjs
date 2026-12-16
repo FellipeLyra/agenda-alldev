@@ -194,6 +194,7 @@ function details(input, previous = {}) {
   required(appointmentStatuses().includes(status) && priorities.includes(priority), 'Status ou prioridade inválidos.');
   required(typeof dateOnly==='string' && (!dateOnly || isCivilMinute(dateOnly+'T00:00')),'Informe uma data válida.');
   return { title, category, status, priority, client:clean(input.client ?? previous.client, 180),
+    anydesk:clean(input.anydesk ?? previous.anydesk,80),
     description:clean(input.description ?? previous.description), notes:clean(input.notes ?? previous.notes),
     dateOnly,
     reminder:Math.max(0, Math.min(10080, Number(input.reminder ?? previous.reminder) || 0)),
@@ -474,6 +475,7 @@ function state(u) {
       if (r.kind===teamDelegation&&!r.recipient&&r.sender!==u.id) {
         r.draft={...r.draft};
         delete r.draft.notes;
+        delete r.draft.anydesk;
       }
       return r;
     });

@@ -129,7 +129,7 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     const rita=client(server.origin);
     const secondAdmin=await rita.login('rita');
     const upload={name:'orientacoes.txt',content:Buffer.from('Instruções de teste').toString('base64')};
-    const task={kind:'Delegação geral',category:'task',title:'Conferir os pedidos',description:'Validar as quantidades.',notes:'Detalhe interno.',files:[upload]};
+    const task={kind:'Delegação geral',category:'task',title:'Conferir os pedidos',description:'Validar as quantidades.',notes:'Detalhe interno.',anydesk:'loja-teste@ad',files:[upload]};
     assert.equal((await joao.operation('send',task)).status,403);
     const operationId=getId();
     const id=await fellipe.action('send',task,operationId);
@@ -142,6 +142,7 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
       assert.equal(entry.recipient,null);
       assert.equal(entry.draft.description,'Validar as quantidades.');
       assert.equal(entry.draft.notes,undefined);
+      assert.equal(entry.draft.anydesk,undefined);
       assert.deepEqual(entry.files.map(file=>file.name),['orientacoes.txt','adendo.txt']);
       assert.equal(await (await recipient.attachment(entry.files[0].id)).text(),'Instruções de teste');
       assert.equal(state.appointments.some(a=>a.title===task.title),false);
@@ -163,6 +164,7 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     assert.equal(owned.start,'');
     assert.match(owned.dateOnly,/^\d{4}-\d{2}-\d{2}$/);
     assert.equal(owned.notes,'Detalhe interno.');
+    assert.equal(owned.anydesk,'loja-teste@ad');
     const files=(await winner.ok('appointment/'+appointmentId)).files;
     assert.deepEqual(files.map(file=>file.name).sort(),['adendo.txt','orientacoes.txt']);
     assert.equal((await loser.attachment(files[0].id)).status,404);
@@ -232,13 +234,14 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
   });
 
   await t.test('separação das agendas, privacidade e conflito',async()=>{
-    const a={ ...shape('Atendimento inicial'),client:'Cliente A',description:'Contexto preservado',files:[{name:'contexto.txt',content:Buffer.from('registro interno').toString('base64')}] };
+    const a={ ...shape('Atendimento inicial'),client:'Cliente A',anydesk:'  123 456 789  ',description:'Contexto preservado',files:[{name:'contexto.txt',content:Buffer.from('registro interno').toString('base64')}] };
     original=await fellipe.action('create',a);
     const own=await joao.action('create',shape('Agenda do João'));
     const view=await joao.ok('state');
     assert.equal(appointment(view,own).owner,member.id);
     assert.equal(appointment(view,original).restricted,true);
     assert.equal(appointment(view,original).description,undefined);
+    assert.equal(appointment(view,original).anydesk,undefined);
     assert.equal((await joao.call('appointment/'+original)).status,404);
     assert.equal((await joao.operation('edit',{id:original,version:1,title:'Edição alheia'})).status,403);
     assert.equal((await fellipe.operation('create',shape('Conflito','09:30','10:30'))).body.overlap,true);
@@ -276,6 +279,7 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     const after=appointment(await joao.ok('state'),original);
     assert.equal(after.owner,member.id);
     assert.equal(after.client,'Cliente A');
+    assert.equal(after.anydesk,'123 456 789');
     assert.equal(after.start,at('14:00'));
     assert.equal(after.description,'Contexto preservado');
     const trail=await joao.ok('appointment/'+original);

@@ -210,6 +210,7 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .event-text strong,.event-text small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .event-text strong {font-size:1rem;letter-spacing:-.02em}
 .event-text small {margin-top:2px;font-size:.83rem;color:var(--muted)}
+.event-text .event-access {margin-top:0;line-height:1.2}
 .event-badge {align-self:center;flex-shrink:0;font-size:.71rem;padding:3px 8px;white-space:nowrap;border-radius:15px;background:color-mix(in srgb,var(--event) 14%,var(--surface));color:color-mix(in srgb,var(--event) 64%,var(--text));font-weight:700}
 .completion-badge {
   display:inline-flex;align-items:center;gap:4px;flex:none;padding:2px 7px;border-radius:999px;white-space:nowrap;

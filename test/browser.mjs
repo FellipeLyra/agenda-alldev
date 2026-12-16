@@ -146,7 +146,7 @@ try{
     ['Compromisso com data de término','2030-01-09T12:00','2030-01-10','2030-01-10'],
   ]) {
     await click('[data-action="new"]');
-    await fill({title,start,endDate,client:title==='Compromisso sem término'?'Empresa Horizonte':''});
+    await fill({title,start,endDate,client:title==='Compromisso sem término'?'Empresa Horizonte':'',anydesk:title==='Compromisso sem término'?'123 456 789':''});
     await submit();
     await until(()=>evaluate('!document.querySelector("dialog").open'),'Compromisso com término opcional não foi salvo.');
     const data=(await call('state',undefined,auth.cookie)).body;
@@ -155,13 +155,17 @@ try{
   const noEndCard=page.locator('.event-card').filter({hasText:'Compromisso sem término'});
   assert.ok((await noEndCard.boundingBox()).height>=32);
   await noEndCard.getByText('Empresa Horizonte',{exact:true}).waitFor();
+  await noEndCard.getByText('AnyDesk 123 456 789',{exact:true}).waitFor();
   await click('[data-action="view"][data-id="Semana"]');
   await noEndCard.getByText('Empresa Horizonte',{exact:true}).waitFor();
   await click('[data-action="view"][data-id="Mês"]');
   await page.locator('.month-event').filter({hasText:'Compromisso sem término'}).getByText('Empresa Horizonte',{exact:true}).waitFor();
+  await page.locator('.month-event').filter({hasText:'Compromisso sem término'}).getByText('AnyDesk 123 456 789',{exact:true}).waitFor();
   await click('[data-action="view"][data-id="Dia"]');
   await noEndCard.locator('.event-open').click();
+  await page.getByRole('dialog').getByText('123 456 789',{exact:true}).waitFor();
   await click('dialog [data-action="edit"]');
+  assert.equal(await page.getByLabel('Acesso AnyDesk (opcional)').inputValue(),'123 456 789');
   assert.equal(await page.getByLabel('Data de término (opcional)').inputValue(),'');
   assert.equal(await page.getByLabel('Hora de término (opcional)').inputValue(),'');
   await click('dialog [data-action="close"]');
