@@ -23,7 +23,10 @@ const local = {
 const empty = { users:[], appointments:[], categories:[], requests:[], notifications:[], history:[], statuses:[], priorities:[], settings:{} };
 let state = empty, net = 'Carregando', stream, polling, loginView = '', registrationSent = false, view = 'Dia', page = 'agenda';
 let date = new Date(), mini = new Date(), team = '', compare = false, hideSide = false, inbox = 'Recebidas';
-let filter = {}, customerSearch='', sidebarOpen = false, lastNotice, refreshing, syncing = false, activeMenu, resize, clockDay;
+let filter = {}, customerSearch='', sidebarOpen = false, lastNotice, refreshing, syncing = false, activeMenu, menuAnchor, resize, clockDay;
+const menuBackdrop=document.createElement('div');
+menuBackdrop.className='event-menu-backdrop';
+menuBackdrop.setAttribute('aria-hidden','true');
 let queue = [], draftKey, modalMotion;
 const compactSidebarViewport=matchMedia('(min-width:761px) and (max-width:1000px)');
 let sidebarPreference=local.get('sidebar-compact',null);
@@ -766,7 +769,7 @@ function settingsPage() {
 }
 
 function openModal(title, body, className='') {
-  if (activeMenu) { activeMenu.remove(); activeMenu=null; }
+  closeEventMenu();
   modalMotion?.cancel();
   if (modal.open) modal.close();
   releaseImagePreviews(modal);
@@ -846,11 +849,13 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,deleg
     '" data-delegation="'+delegation+'" data-default-owner="'+esc(defaultOwner)+'" data-submit-label="'+esc(submitLabel)+'">'+
     '<div class="full">'+textField('title','Título',value.title,'placeholder="Ex. Atendimento ao cliente" autofocus maxlength="180" required')+'</div>'+
     (delegation?'<input type="hidden" name="category" value="task">':selectField('category','Tipo',state.categories.map(c=>[c.id,c.name]),type,'data-change="appointment-category"'))+
-    textField('client','Cliente ou empresa',value.client,'maxlength="180" list="known-companies"')+
+    '<div class="company-combobox"><label for="appointment-client">Cliente ou empresa</label><div class="company-field">'+
+    '<input id="appointment-client" name="client" value="'+esc(value.client)+'" maxlength="180" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="known-companies">'+
+    '<button class="company-toggle" type="button" aria-label="Mostrar empresas" tabindex="-1">'+icon('down',16)+'</button></div>'+
+    '<div class="company-options" id="known-companies" role="listbox" aria-label="Empresas cadastradas" hidden></div></div>'+
     '<div class="full anydesk-fields">'+textField('anydesk','Acesso AnyDesk (opcional)',value.anydesk,'maxlength="80" placeholder="ID ou alias do AnyDesk" autocomplete="off"')+
     textField('anydeskName','Nome do acesso AnyDesk (opcional)',saved?value.anydeskName:anyDeskName(value),'maxlength="80" placeholder="Ex. Servidor ou Caixa 1"')+
-    '<label data-saved-anydesk hidden>Códigos desta empresa<select data-change="saved-anydesk"></select></label>'+
-    '<datalist id="known-companies">'+options([...companies.values()],'')+'</datalist></div>'+
+    '<label data-saved-anydesk hidden>Códigos desta empresa<select data-change="saved-anydesk"></select></label></div>'+
     scheduleFields(value.start,value.end)+
     '<div class="full schedule-help">'+button('suggest','Sugerir horário livre','clock','inline')+'<label class="check-label"><input name="unscheduled" type="checkbox" data-change="unscheduled"'+checked(!value.start&&!value.end)+'> Sem horário definido</label></div>'+
     '<div class="full date-only-field" hidden>'+textField('dateOnly','Data (opcional)',value.dateOnly,'type="date" disabled')+'</div>'+
@@ -872,11 +877,84 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,deleg
     endForm(delegation?'Publicar para a equipe':submitLabel)+'</form>','drawer');
   draftKey=key || undefined;
   const form=modal.querySelector('form');
+  bindCompanyCombobox(form,[...companies.values()].sort((a,b)=>a.localeCompare(b,'pt-BR')));
   if (value.anydesk && value.client) form.dataset.anydeskCompany=companyKey(value.client);
   if (!saved&&anyDeskName(value)) form.dataset.inheritedAnyDeskName='true';
   updateCompanyAccess(form);
   setUnscheduled(form,form.elements.unscheduled.checked);
   updateAppointmentDestination(form);
+}
+function bindCompanyCombobox(form,companies) {
+  const field=form.elements.client;
+  const root=field.closest('.company-combobox');
+  const menu=root.querySelector('[role="listbox"]');
+  const toggle=root.querySelector('.company-toggle');
+  const searchKey=value=>companyKey(value).normalize('NFD').replace(/\p{Mark}/gu,'');
+  let matches=[], active=-1;
+  function closeList() {
+    menu.hidden=true;
+    active=-1;
+    field.setAttribute('aria-expanded','false');
+    field.removeAttribute('aria-activedescendant');
+  }
+  function openList(showAll=false) {
+    const query=showAll?'':searchKey(field.value);
+    matches=companies.filter(name=>searchKey(name).includes(query));
+    if (!matches.length) {closeList();return;}
+    active=-1;
+    field.removeAttribute('aria-activedescendant');
+    menu.innerHTML=matches.map((name,index)=>'<div id="known-company-'+index+'" class="company-option" role="option" aria-selected="false" data-index="'+index+'">'+esc(name)+'</div>').join('');
+    menu.hidden=false;
+    field.setAttribute('aria-expanded','true');
+    const bounds=root.getBoundingClientRect();
+    const below=window.innerHeight-bounds.bottom-10;
+    const above=bounds.top-10;
+    const flip=below<140&&above>below;
+    menu.classList.toggle('above',flip);
+    menu.style.maxHeight=Math.max(44,Math.min(220,flip?above:below))+'px';
+    menu.scrollTop=0;
+  }
+  function selectCompany(index) {
+    field.value=matches[index];
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+    closeList();
+  }
+  field.addEventListener('input',()=>openList());
+  field.addEventListener('click',()=>{if(menu.hidden)openList();});
+  toggle.addEventListener('pointerdown',event=>event.preventDefault());
+  toggle.addEventListener('click',()=>{
+    field.focus();
+    if(menu.hidden)openList(true);
+    else closeList();
+  });
+  root.addEventListener('focusout',event=>{if(!root.contains(event.relatedTarget))closeList();});
+  menu.addEventListener('pointerdown',event=>{if(event.target.closest('[role="option"]'))event.preventDefault();});
+  menu.addEventListener('click',event=>{
+    const option=event.target.closest('[role="option"]');
+    if (option) selectCompany(Number(option.dataset.index));
+  });
+  field.addEventListener('keydown',event=>{
+    if (event.isComposing) return;
+    if (event.key==='Escape'&&!menu.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeList();
+    } else if (event.key==='Enter'&&!menu.hidden&&active>=0) {
+      event.preventDefault();
+      selectCompany(active);
+    } else if (['ArrowDown','ArrowUp'].includes(event.key)) {
+      if(menu.hidden)openList();
+      if(menu.hidden)return;
+      event.preventDefault();
+      if(active>=0)menu.children[active].setAttribute('aria-selected','false');
+      const step=event.key==='ArrowDown'?1:-1;
+      active=active<0?(step>0?0:matches.length-1):Math.min(matches.length-1,Math.max(0,active+step));
+      const option=menu.children[active];
+      option.setAttribute('aria-selected','true');
+      field.setAttribute('aria-activedescendant',option.id);
+      option.scrollIntoView({block:'nearest'});
+    }
+  });
 }
 function updateCompanyAccess(form) {
   const key=companyKey(form.elements.client.value), field=form.elements.anydesk;
@@ -1016,20 +1094,28 @@ function replyForm(r,answer) {
     (checkTime?scheduleFields(r.start,r.end,propose):'')+textarea('note',accept?'Observação (opcional)':'Motivo (opcional)')+filesField+
     endForm(accept?'Confirmar aceite':propose?'Enviar sugestão':'Confirmar recusa')+'</form>');
 }
+function closeEventMenu(restoreFocus=false) {
+  if (!activeMenu) return;
+  activeMenu.remove();
+  menuBackdrop.remove();
+  activeMenu=null;
+  if (restoreFocus)menuAnchor?.focus();
+  menuAnchor=null;
+}
 function showMenu(anchor, id) {
-  if (activeMenu?.dataset.id===id) { activeMenu.remove(); activeMenu=null; return; }
-  activeMenu?.remove();
+  if (activeMenu?.dataset.id===id) { closeEventMenu(true);return; }
+  closeEventMenu();
   const menu=document.createElement('div');
   menu.className='event-menu';
   menu.dataset.id=id; menu.setAttribute('aria-label','Ações do compromisso');
   menu.innerHTML=[['detail','eye','Ver detalhes'],['edit','edit','Editar'],['transfer','repeat','Transferir atendimento'],['invite','users','Convidar'],
     ['reschedule','calendar','Reagendar'],['finish','check','Concluir'],['cancel','close','Cancelar']].map(([act,i,label])=>
     '<button data-action="'+act+'"'+idAttr(id)+' class="'+(act==='cancel'?'danger-text':'')+'">'+icon(i,17)+label+'</button>').join('');
-  document.body.append(menu);
+  document.body.append(menuBackdrop,menu);
   const box=anchor.getBoundingClientRect();
   menu.style.left=Math.max(8,Math.min(box.right-menu.offsetWidth,innerWidth-menu.offsetWidth-8))+'px';
   menu.style.top=Math.max(8,Math.min(box.bottom+5,innerHeight-menu.offsetHeight-8))+'px';
-  activeMenu=menu; menu.querySelector('button').focus();
+  activeMenu=menu;menuAnchor=anchor;menu.querySelector('button').focus();
 }
 function findModal() {
   openModal('Busca global','<label class="search-input">'+icon('search',21)+'<input id="search-input" placeholder="Buscar por título, cliente ou descrição" autocomplete="off" autofocus></label><div id="search-results"></div>');
@@ -1163,7 +1249,7 @@ async function action(element,event) {
   const act=element.dataset.action,id=element.dataset.id;
   const appointment=id&&appointments().find(a=>a.id===id);
   const request=id&&state.requests.find(r=>r.id===id);
-  if (act!=='event-menu' && activeMenu) { activeMenu.remove();activeMenu=null; }
+  if (act!=='event-menu') closeEventMenu();
   switch (act) {
     case 'nav': {
       const fromMenu=sidebarOpen&&matchMedia('(max-width:760px)').matches;
@@ -1544,7 +1630,7 @@ root.addEventListener('focusin',event=>{
 root.addEventListener('focusout',event=>{ if (event.target.matches('.nav-link')) hideNavHint(); });
 document.addEventListener('click',event=>{
   const element=event.target.closest('[data-action]');
-  if (!element) { if(!event.target.closest('.event-menu')){activeMenu?.remove();activeMenu=null;}return; }
+  if (!element) { if(!event.target.closest('.event-menu'))closeEventMenu(true);return; }
   void action(element,event).catch(error=>announce(error.message,'error'));
 });
 document.addEventListener('submit',event=>{
@@ -1638,7 +1724,7 @@ document.addEventListener('paste',event=>{
 });
 document.addEventListener('keydown',event=>{
   if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'&&own()){ event.preventDefault();findModal();return; }
-  if(event.key==='Escape'&&activeMenu){activeMenu.remove();activeMenu=null;return;}
+  if(event.key==='Escape'&&activeMenu){event.preventDefault();closeEventMenu(true);return;}
   if(event.key==='Escape'&&navHint.classList.contains('visible')){hideNavHint();return;}
   if(event.key==='Escape'&&sidebarOpen&&!modal.open&&matchMedia('(max-width:760px)').matches){
     event.preventDefault();toggleSidebar();return;
