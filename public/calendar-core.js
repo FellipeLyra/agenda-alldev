@@ -4,6 +4,10 @@ export function isCivilMinute(value) {
   return Number.isFinite(+date) && date.toISOString().slice(0,16) === value;
 }
 
+export function companyKey(value='') {
+  return value.normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR');
+}
+
 export function shiftCivilDay(value, days) {
   return new Date(Date.parse(value+'Z') + days*86400000).toISOString().slice(0,16);
 }

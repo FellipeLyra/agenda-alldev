@@ -156,6 +156,10 @@ try{
   assert.ok((await noEndCard.boundingBox()).height>=32);
   await noEndCard.getByText('Empresa Horizonte',{exact:true}).waitFor();
   await noEndCard.getByText('AnyDesk 123 456 789',{exact:true}).waitFor();
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await noEndCard.getByRole('button',{name:'Copiar código AnyDesk 123 456 789'}).click();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'123 456 789');
+  assert.equal(await page.locator('dialog').evaluate(dialog=>dialog.open),false);
   await click('[data-action="view"][data-id="Semana"]');
   await noEndCard.getByText('Empresa Horizonte',{exact:true}).waitFor();
   await click('[data-action="view"][data-id="Mês"]');
@@ -170,6 +174,42 @@ try{
   assert.equal(await page.getByLabel('Hora de término (opcional)').inputValue(),'');
   await click('dialog [data-action="close"]');
   console.log('✓ Agendamento sem término, com só a hora ou só a data');
+
+  await make('create',{title:'Acesso filial',category:'task',client:'empresa horizonte',anydesk:'filial@ad'});
+  await click('[data-action="new"]');
+  await page.getByLabel('Cliente ou empresa').fill('EMPRESA HORIZONTE');
+  const savedCodes=page.getByLabel('Códigos desta empresa');
+  await savedCodes.getByRole('option',{name:'filial@ad'}).waitFor({state:'attached'});
+  await savedCodes.selectOption('123 456 789');
+  assert.equal(await page.getByLabel('Acesso AnyDesk (opcional)').inputValue(),'123 456 789');
+  await page.getByLabel('Cliente ou empresa').fill('Outra empresa');
+  assert.equal(await page.getByLabel('Acesso AnyDesk (opcional)').inputValue(),'');
+  await click('dialog [data-action="close"]');
+  console.log('✓ Um clique copia o AnyDesk e a empresa oferece os códigos já vinculados');
+
+  await click('[data-action="nav"][data-id="customers"]');
+  await page.getByRole('button',{name:'Novo cliente'}).click();
+  await fill({name:'Mercado Aurora',contact:'Ana',phone:'(11) 5555-0100',email:'contato@example.com',codes:'caixa@ad\nretaguarda@ad'});
+  await submit();
+  const customer=page.locator('.customer-row').filter({hasText:'Mercado Aurora'});
+  await customer.getByText('contato@example.com',{exact:false}).waitFor();
+  await customer.getByRole('button',{name:'Copiar código AnyDesk retaguarda@ad'}).click();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'retaguarda@ad');
+  await page.getByRole('searchbox',{name:'Buscar cliente'}).fill('não encontrado');
+  await page.getByText('Nenhum cliente encontrado',{exact:true}).waitFor();
+  await page.getByRole('searchbox',{name:'Buscar cliente'}).fill('Ana');
+  await customer.getByRole('button',{name:'Editar Mercado Aurora'}).click();
+  await fill({name:'Mercado Aurora Centro'});
+  await submit();
+  await page.getByRole('heading',{name:'Mercado Aurora Centro'}).waitFor();
+  await click('[data-action="nav"][data-id="agenda"]');
+  await click('[data-action="new"]');
+  assert.equal(await page.locator('#known-companies option[value="Mercado Aurora Centro"]').count(),1);
+  await page.getByLabel('Cliente ou empresa').fill('Mercado Aurora Centro');
+  await page.getByLabel('Códigos desta empresa').selectOption('caixa@ad');
+  assert.equal(await page.getByLabel('Acesso AnyDesk (opcional)').inputValue(),'caixa@ad');
+  await click('dialog [data-action="close"]');
+  console.log('✓ Cadastro, busca e edição de clientes, com códigos disponíveis na Agenda');
 
   const image={name:'imagem-colada.png',content:'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNUyt3HwMDAxAAGAA8qAVHEnumcAAAAAElFTkSuQmCC'};
   const delegated=(await make('send',{kind:'Delegação geral',category:'task',title:'Revisar imagem',files:[image]})).body.result;

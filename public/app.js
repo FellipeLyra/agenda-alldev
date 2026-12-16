@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { minutesAvailable } from './calendar-core.js';
+import { companyKey, minutesAvailable } from './calendar-core.js';
 
 const root = document.querySelector('#root');
 const modal = document.querySelector('#dialog');
@@ -23,7 +23,7 @@ const local = {
 const empty = { users:[], appointments:[], categories:[], requests:[], notifications:[], history:[], statuses:[], priorities:[], settings:{} };
 let state = empty, net = 'Carregando', stream, polling, loginView = '', registrationSent = false, view = 'Dia', page = 'agenda';
 let date = new Date(), mini = new Date(), team = '', compare = false, hideSide = false, inbox = 'Recebidas';
-let filter = {}, sidebarOpen = false, lastNotice, refreshing, syncing = false, activeMenu, resize, clockDay;
+let filter = {}, customerSearch='', sidebarOpen = false, lastNotice, refreshing, syncing = false, activeMenu, resize, clockDay;
 let queue = [], draftKey, modalMotion;
 const compactSidebarViewport=matchMedia('(min-width:761px) and (max-width:1000px)');
 let sidebarPreference=local.get('sidebar-compact',null);
@@ -35,6 +35,7 @@ const pages = [
   ['inbox','Caixa de Entrada','inbox','Acompanhe solicitações, transferências e convites.'],
   ['kanban','Kanban','kanban','Organize seus agendamentos por status e mova os cartões entre as colunas.'],
   ['work','Atendimentos','headset','Gerencie seus atendimentos agendados e sem horário.'],
+  ['customers','Clientes','users','Cadastre empresas, contatos e códigos do AnyDesk.'],
   ['history','Histórico','history','Consulte o registro de alterações e o andamento dos atendimentos.'],
   ['settings','Configurações','settings','Personalize sua agenda e administre o ambiente local.'],
 ];
@@ -65,6 +66,9 @@ const appointmentDateLabel = a => a.start ? dateLabel(a.start) : a.dateOnly ? da
 const appointmentDate = a => a.start?.slice(0,10) || a.dateOnly || '';
 const compactTime = a => a.start ? a.start.slice(11,16)+(a.end?' – '+finishLabel(a):'') : 'Sem horário';
 const anyDeskLabel = a => !a.restricted&&a.anydesk?'AnyDesk '+a.anydesk:'';
+const anyDeskCopy = (a,label=anyDeskLabel(a)) => anyDeskLabel(a)?
+  '<button type="button" class="anydesk-copy" data-action="copy-anydesk"'+idAttr(a.id)+' aria-label="'+esc('Copiar código AnyDesk '+a.anydesk)+
+  '" title="'+esc('Copiar '+a.anydesk)+'">'+icon('copy',13)+'<span>'+esc(label)+'</span></button>':'';
 const completed = a => a?.status==='Concluído';
 const ended = a => a.status==='Cancelado'||completed(a);
 const completionLabel = a => a.category==='task'?'Concluída':'Concluído';
@@ -206,7 +210,7 @@ async function refresh() {
       const data = await api('state');
       const changedUser = own() !== data.me.id;
       if (changedUser) {
-        page='agenda'; view=data.settings.view; team=data.me.id;
+        page='agenda'; view=data.settings.view; team=data.me.id; customerSearch='';
         lastNotice=undefined; queue=local.get('queue:'+data.me.id,[]);
       }
       state = data; net = 'Conectado';
@@ -400,13 +404,12 @@ function eventCard(item,d,first,scale,compact,isReadOnly) {
   const time=compactTime(a);
   const style='--event:'+esc(c.color)+';--top:'+((start-first)*scale)+'px;--height:'+height+'px;--col:'+col+';--count:'+count;
   return '<div class="event-card '+(compact?'compact ':'')+(height<46?'short ':'')+(done?'completed':ended(a)?'ended':'')+'" style="'+style+'"'+idAttr(a.id)+' data-when="'+civil(d)+'"'+(editable&&a.end.length!==10?' draggable="true"':'')+'>'+
-    '<button class="event-open" data-action="detail"'+idAttr(a.id)+' aria-label="'+esc([a.title,client,anydesk,time,badge].filter(Boolean).join(', '))+'">'+
+    '<div class="event-content"><button class="event-open" data-action="detail"'+idAttr(a.id)+' aria-label="'+esc([a.title,client,anydesk,time,badge].filter(Boolean).join(', '))+'">'+
     '<span class="event-icon">'+icon(a.transferFrom?'repeat':c.icon,22)+'</span><span class="event-text'+(client?' with-company':'')+'"><strong>'+esc(a.title)+'</strong>'+
     '<small><span class="event-time">'+esc(time)+(client?' · ':compact?'':' · '+esc(c.name))+'</span>'+
-    (client?'<span class="event-company" title="'+esc(client)+'">'+esc(client)+'</span>':'')+'</small>'+
-    (anydesk?'<small class="event-access" title="'+esc(anydesk)+'">'+esc(anydesk)+'</small>':'')+'</span>'+
+    (client?'<span class="event-company" title="'+esc(client)+'">'+esc(client)+'</span>':'')+'</small></span>'+
     (done?completionBadge(a):badge&&(!compact||showStatus)?
-      '<span class="event-badge'+(showStatus?' appointment-status-badge':'')+'" title="'+esc(badge)+'">'+esc(badge)+'</span>':'')+'</button>'+
+      '<span class="event-badge'+(showStatus?' appointment-status-badge':'')+'" title="'+esc(badge)+'">'+esc(badge)+'</span>':'')+'</button>'+anyDeskCopy(a)+'</div>'+
     (editable?iconButton('event-menu','more','Ações do compromisso',idAttr(a.id))+
       (a.end.length===16?'<button class="resize" type="button" data-resize="'+esc(a.id)+'" aria-label="Redimensionar duração. Use as setas para ajustar 15 minutos."></button>':''):'')+'</div>';
 }
@@ -466,10 +469,10 @@ function calendarChip(a,label,urgent=false) {
   const client=a.restricted?'':a.client;
   const anydesk=anyDeskLabel(a);
   const caption=[label,client,anydesk,status].filter(Boolean).join(', ');
-  return '<button class="month-event'+(done?' completed':'')+'" data-action="detail"'+idAttr(a.id)+' style="--event:'+category(a.category).color+'"'+
+  return '<div class="month-event'+(done?' completed':'')+'" style="--event:'+category(a.category).color+'"><button type="button" class="chip-open" data-action="detail"'+idAttr(a.id)+
     ' aria-label="'+esc(caption)+'" title="'+esc(caption)+'">'+
     (done?completionBadge(a):urgent?urgentBadge:'')+'<span class="chip-text"><span>'+esc(label)+'</span>'+
-    (client?'<small>'+esc(client)+'</small>':'')+(anydesk?'<small>'+esc(anydesk)+'</small>':'')+'</span></button>';
+    (client?'<small>'+esc(client)+'</small>':'')+'</span></button>'+anyDeskCopy(a)+'</div>';
 }
 function monthGrid(list) {
   return '<div class="month-grid">'+['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(n=>'<div class="month-label">'+n+'</div>').join('')+calendarMatrix(date).map(d=>{
@@ -483,8 +486,9 @@ function monthGrid(list) {
 function listRow(a,teamMode=false,urgent=isUrgent(a)) {
   const c=category(a.category);
   const done=completed(a);
-  return '<button class="list-row'+(done?' completed':'')+'" data-action="detail"'+idAttr(a.id)+'><span class="list-icon" style="--event:'+c.color+'">'+icon(c.icon,20)+'</span><span class="row-title"><strong>'+esc(a.title)+'</strong><small>'+esc([a.client,anyDeskLabel(a),c.name,teamMode?person(a.owner):''].filter(Boolean).join(' · '))+'</small></span><span class="row-date">'+esc(appointmentDateLabel(a))+'</span>'+
+  const row='<button class="list-row'+(done?' completed':'')+'" data-action="detail"'+idAttr(a.id)+'><span class="list-icon" style="--event:'+c.color+'">'+icon(c.icon,20)+'</span><span class="row-title"><strong>'+esc(a.title)+'</strong><small>'+esc([a.client,c.name,teamMode?person(a.owner):''].filter(Boolean).join(' · '))+'</small></span><span class="row-date">'+esc(appointmentDateLabel(a))+'</span>'+
     (done?completionBadge(a):urgent?urgentBadge:'<span class="pill">'+esc(a.pending?'Pendente':a.status || 'Ocupado')+'</span>')+icon('right',17)+'</button>';
+  return anyDeskLabel(a)?'<div class="list-with-access">'+row+anyDeskCopy(a)+'</div>':row;
 }
 function agendaMain(all) {
   const teamPage=page==='team';
@@ -592,7 +596,7 @@ function render(animateSelector,timing) {
   const teamScroll=wholeTeam()?root.querySelector('.team-overview')?.parentElement.scrollLeft:0;
   root.innerHTML='<div class="app-shell'+(sidebarIsCompact()?' sidebar-compact':'')+'">'+navigation()+'<div class="sidebar-scrim" aria-hidden="true" data-action="mobile"></div><main class="app-main">'+header()+
     (agenda?'<div class="workspace '+(panel?'with-panel':'')+'">'+agendaMain(all)+(panel?rightPanel(all):'')+'</div>':
-      '<section class="page-surface">'+(page==='inbox'?inboxPage():page==='kanban'?kanbanPage(all):page==='work'?workPage(all):page==='history'?historyPage(all):settingsPage())+'</section>')+'</main></div>';
+      '<section class="page-surface">'+(page==='inbox'?inboxPage():page==='kanban'?kanbanPage(all):page==='work'?workPage(all):page==='customers'?customersPage():page==='history'?historyPage(all):settingsPage())+'</section>')+'</main></div>';
   if (teamScroll) {
     const timeline=root.querySelector('.team-overview');
     if (timeline) timeline.parentElement.scrollLeft=teamScroll;
@@ -683,6 +687,25 @@ function workPage(all) {
     '<button class="secondary" type="submit">'+icon('filter',17)+'Filtrar</button>'+button('clear-filter','Limpar')+'</form><div class="page-results">'+
     (list.length?['Sem horário','Agendados'].map((title,i)=>{ const group=list.filter(a=>Boolean(a.start)===Boolean(i)); return group.length?'<h3 class="section-label">'+title+'</h3><div class="records">'+group.map(a=>listRow(a,true)).join('')+'</div>':''; }).join(''):blank('headset','Nenhum atendimento encontrado','Ajuste os filtros ou crie um agendamento.'))+'</div>';
 }
+function customerRows() {
+  const term=companyKey(customerSearch);
+  const customers=(state.customers||[]).filter(customer=>[customer.name,customer.contact,customer.phone,customer.email,...customer.keys]
+    .some(value=>companyKey(value).includes(term)));
+  if (!customers.length) return term?blank('search','Nenhum cliente encontrado'):blank('users','Nenhum cliente cadastrado');
+  return '<div class="records">'+customers.map(customer=>{
+    const codes=(state.companyAccess||[]).filter(entry=>entry.companyKey===companyKey(customer.name));
+    const contact=[customer.contact,customer.phone,customer.email].filter(Boolean).join(' · ');
+    return '<article class="customer-row"><div><h3>'+esc(customer.name)+'</h3>'+
+      (contact?'<p>'+esc(contact)+'</p>':'')+
+      (codes.length?'<div class="customer-codes">'+codes.map(({code})=>'<button type="button" class="anydesk-copy" data-action="copy-company-code"'+
+        idAttr(customer.id)+' data-code="'+esc(code)+'" aria-label="'+esc('Copiar código AnyDesk '+code)+'">'+icon('copy',13)+'<span>'+esc('AnyDesk '+code)+'</span></button>').join('')+'</div>':'')+
+      '</div>'+button('edit-customer','Editar','edit','secondary',idAttr(customer.id)+' aria-label="'+esc('Editar '+customer.name)+'"')+'</article>';
+  }).join('')+'</div>';
+}
+function customersPage() {
+  return '<div class="page-tools"><label class="customer-search">Buscar cliente<input type="search" id="customer-search" value="'+esc(customerSearch)+'" placeholder="Nome ou contato"></label>'+
+    button('new-customer','Novo cliente','plus','primary')+'</div><div id="customer-results">'+customerRows()+'</div>';
+}
 function historyPage(all) {
   return '<div class="page-tools"><h2>Registro de atividades</h2></div>'+
     (state.history.length?'<ol class="history-list">'+state.history.map(l=>{
@@ -771,14 +794,18 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,deleg
   const type=value.category||'service';
   const availableStatuses=statusOptions(editing?a.status:'').filter(status=>!delegation||teamTaskStatus(status));
   const submitLabel=assignment?'Enviar solicitação':'Salvar compromisso';
+  const companies=new Map((state.companyAccess||[]).map(({companyKey,company})=>[companyKey,company]));
+  for (const customer of state.customers||[]) companies.set(companyKey(customer.name),customer.name);
   openModal(delegation?'Delegar tarefa à equipe':editing?'Editar compromisso':assignment?'Atribuir atividade':duplicate?'Duplicar compromisso':'Novo agendamento',
     (delegation?'<p class="modal-lead">A tarefa entra na agenda da primeira pessoa que assumir. Sem data marcada, aparece no dia do aceite.</p>':'')+
     '<form data-form="appointment" class="form-grid" data-id="'+esc(editing?a.id:'')+'" data-version="'+esc(editing?a.version:'')+
     '" data-delegation="'+delegation+'" data-default-owner="'+esc(defaultOwner)+'" data-submit-label="'+esc(submitLabel)+'">'+
     '<div class="full">'+textField('title','Título',value.title,'placeholder="Ex. Atendimento ao cliente" autofocus maxlength="180" required')+'</div>'+
     (delegation?'<input type="hidden" name="category" value="task">':selectField('category','Tipo',state.categories.map(c=>[c.id,c.name]),type,'data-change="appointment-category"'))+
-    textField('client','Cliente ou empresa',value.client,'maxlength="180"')+
-    '<div class="full">'+textField('anydesk','Acesso AnyDesk (opcional)',value.anydesk,'maxlength="80" placeholder="ID ou alias do AnyDesk" autocomplete="off"')+'</div>'+
+    textField('client','Cliente ou empresa',value.client,'maxlength="180" list="known-companies"')+
+    '<div class="full anydesk-fields">'+textField('anydesk','Acesso AnyDesk (opcional)',value.anydesk,'maxlength="80" placeholder="ID ou alias do AnyDesk" autocomplete="off"')+
+    '<label data-saved-anydesk hidden>Códigos desta empresa<select data-change="saved-anydesk"></select></label>'+
+    '<datalist id="known-companies">'+options([...companies.values()],'')+'</datalist></div>'+
     scheduleFields(value.start,value.end)+
     '<div class="full schedule-help">'+button('suggest','Sugerir horário livre','clock','inline')+'<label class="check-label"><input name="unscheduled" type="checkbox" data-change="unscheduled"'+checked(!value.start&&!value.end)+'> Sem horário definido</label></div>'+
     '<div class="full date-only-field" hidden>'+textField('dateOnly','Data (opcional)',value.dateOnly,'type="date" disabled')+'</div>'+
@@ -800,8 +827,32 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,deleg
     endForm(delegation?'Publicar para a equipe':submitLabel)+'</form>','drawer');
   draftKey=key || undefined;
   const form=modal.querySelector('form');
+  if (value.anydesk && value.client) form.dataset.anydeskCompany=companyKey(value.client);
+  updateCompanyAccess(form);
   setUnscheduled(form,form.elements.unscheduled.checked);
   updateAppointmentDestination(form);
+}
+function updateCompanyAccess(form) {
+  const key=companyKey(form.elements.client.value), field=form.elements.anydesk;
+  if (form.dataset.anydeskCompany && form.dataset.anydeskCompany!==key) {
+    field.value='';
+    delete form.dataset.anydeskCompany;
+  }
+  const registered=(state.customers||[]).find(customer=>customer.keys.includes(key));
+  const codes=(state.companyAccess||[]).filter(entry=>entry.companyKey===(registered?companyKey(registered.name):key)).map(entry=>entry.code);
+  const label=form.querySelector('[data-saved-anydesk]');
+  label.hidden=codes.length===0;
+  label.querySelector('select').innerHTML=options([['','Escolher código'],...codes],field.value);
+}
+function customerForm(customer={}) {
+  openModal(customer.id?'Editar cliente':'Novo cliente',
+    '<form data-form="customer" data-id="'+esc(customer.id)+'" data-version="'+esc(customer.version)+'" class="form-grid">'+
+    '<div class="full">'+textField('name','Nome do cliente ou empresa',customer.name,'maxlength="180" required autofocus')+'</div>'+
+    textField('contact','Pessoa de contato',customer.contact,'maxlength="120"')+
+    textField('phone','Telefone',customer.phone,'type="tel" maxlength="60"')+
+    '<div class="full">'+textField('email','E-mail',customer.email,'type="email" maxlength="180"')+'</div>'+
+    '<label class="full">Adicionar códigos do AnyDesk<textarea name="codes" maxlength="8000" rows="3" placeholder="Um ID ou alias por linha"></textarea></label>'+
+    endForm('Salvar cliente')+'</form>');
 }
 function updateAppointmentDestination(form,categoryChanged=false) {
   const hint=form.querySelector('[data-team-destination]');
@@ -841,7 +892,7 @@ async function detail(id) {
   const properties=[['Tipo',c.name],[carriedToday?'Horário original':'Horário',appointmentDateLabel(a)+(a.end?' até '+finishLabel(a):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Acesso AnyDesk',a.restricted?'':a.anydesk],['Prioridade',isUrgent(a)?'Urgente':a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
   openModal(a.title,
     '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+
-      (label==='Status'&&completed(a)?completionBadge(a):label==='Prioridade'&&v==='Urgente'?urgentBadge:esc(v))+'</dd></div>').join('')+'</dl>'+
+      (label==='Status'&&completed(a)?completionBadge(a):label==='Prioridade'&&v==='Urgente'?urgentBadge:label==='Acesso AnyDesk'?anyDeskCopy(a,v):esc(v))+'</dd></div>').join('')+'</dl>'+
     (a.description?'<h3>Descrição</h3><p class="preserve">'+esc(a.description)+'</p>':'')+
     '<section class="detail-observations"'+(a.notes?'':' hidden')+'><h3>Observações internas</h3>'+
     (a.notes?'<p class="preserve">'+esc(a.notes)+'</p>':'')+'<div class="observation-images"></div></section>'+
@@ -1178,6 +1229,8 @@ async function action(element,event) {
       await operation('reviewAccount',{id,decision:act==='approve-account'?'approve':'decline'});
       return announce(act==='approve-account'?'Conta aprovada.':'Solicitação recusada.');
     case 'category': return categoryForm(state.categories.find(c=>c.id===id));
+    case 'new-customer': return customerForm();
+    case 'edit-customer': return customerForm(state.customers.find(customer=>customer.id===id));
     case 'system': return systemForm();
     case 'connection-code': {
       const readable=state.connectionCode.match(/.{1,4}/g).join(' ');
@@ -1196,6 +1249,15 @@ async function action(element,event) {
         announce('Use Ctrl+C para copiar o código.');
       }
       return;
+    case 'copy-anydesk':
+      if (!anyDeskLabel(appointment||{})) throw new Error('Código AnyDesk indisponível.');
+      return copyAnyDesk(appointment.anydesk,element);
+    case 'copy-company-code': {
+      const customer=state.customers.find(item=>item.id===id);
+      const entry=(state.companyAccess||[]).find(item=>item.companyKey===companyKey(customer?.name)&&item.code===element.dataset.code);
+      if (!entry) throw new Error('Código AnyDesk indisponível.');
+      return copyAnyDesk(entry.code,element);
+    }
     case 'shutdown':
       return openModal('Encerrar servidor','<p>A Agenda ficará offline para a equipe. Para voltar, abra o atalho Agenda Alldev - Servidor neste computador.</p>'+
         '<div class="button-row">'+button('close','Cancelar')+button('confirm-shutdown','Encerrar servidor','','secondary danger-text')+'</div>');
@@ -1254,6 +1316,21 @@ async function action(element,event) {
     }
     case 'close': return modal.close();
   }
+}
+async function copyAnyDesk(code,element) {
+  try {
+    await navigator.clipboard.writeText(code);
+  } catch {
+    const field=document.createElement('textarea');
+    field.value=code;
+    field.readOnly=true;
+    field.className='clipboard-source';
+    (modal.open?modal:document.body).append(field);
+    field.select();
+    try { if (!document.execCommand('copy')) throw new Error('Não foi possível copiar o código AnyDesk.'); }
+    finally { field.remove();element.focus(); }
+  }
+  announce('Código AnyDesk copiado.');
 }
 async function readFiles(form) {
   const files=[...(form.elements.files?.files || [])];
@@ -1348,6 +1425,10 @@ async function submit(form) {
       announce('Compromisso criado.');
     }
     if (draftKey) local.remove(draftKey);
+  } else if (type==='customer') {
+    await operation('customer',{...data,id:form.dataset.id,version:form.dataset.version});
+    customerSearch='';
+    announce('Cliente salvo.');
   } else if (type==='share') {
     await operation('send',{ ...data,...scheduleValues(data),appointment:form.dataset.id,version:Number(form.dataset.version),kind:form.dataset.kind,files:await readFiles(form) });
     announce('Solicitação enviada.');
@@ -1418,10 +1499,21 @@ function saveAppointmentDraft(form) {
 document.addEventListener('input',event=>{
   const el=event.target;
   if(el.id==='search-input')searchResult(el.value);
+  if(el.id==='customer-search') {
+    customerSearch=el.value;
+    root.querySelector('#customer-results').innerHTML=customerRows();
+  }
+  if(el.form?.dataset.form==='appointment'&&el.name==='client') updateCompanyAccess(el.form);
+  if(el.form?.dataset.form==='appointment'&&el.name==='anydesk') delete el.form.dataset.anydeskCompany;
   saveAppointmentDraft(el.form);
 });
 document.addEventListener('change',event=>{
   const el=event.target;
+  if(el.dataset.change==='saved-anydesk'&&el.value){
+    el.form.elements.anydesk.value=el.value;
+    el.form.dataset.anydeskCompany=companyKey(el.form.elements.client.value);
+    saveAppointmentDraft(el.form);
+  }
   if(el.dataset.change==='files')renderFileQueue(el);
   if(['appointment-owner','appointment-category'].includes(el.dataset.change)){
     updateAppointmentDestination(el.form,el.dataset.change==='appointment-category');

@@ -7,13 +7,19 @@ Entre com sua conta de colaborador. Se ainda precisar de acesso, clique em **Cri
 - Clique em **Novo agendamento**, pressione **N** ou clique em um horário vazio. Informe o título e o tipo. O formulário sugere um horário livre. Para registrar só a data, marque **Sem horário definido** e escolha a data.
 - Use as setas e o botão **Hoje** para navegar. Clique na data central para ir a uma data específica. Alterne entre **Dia**, **Semana**, **Mês** e **Lista**.
 - Preencha **Cliente ou empresa** para mostrar o nome da empresa junto ao título da atividade na Agenda.
-- Use **Acesso AnyDesk** para registrar o ID ou alias, que aparece nos cartões e nos detalhes para quem participa da atividade. Em uma tarefa delegada à equipe, o código fica disponível à pessoa que a assumir.
+- Use **Acesso AnyDesk** para registrar o ID ou alias. Clique no código no cartão ou nos detalhes para copiá-lo. Com **Cliente ou empresa** preenchido, a Agenda salva os códigos vinculados e permite escolher entre eles em **Códigos desta empresa**. Cada colaborador vê os códigos das atividades às quais tem acesso.
 - Atividades de dias anteriores que continuam abertas aparecem em **Pendências** na agenda de hoje. A marca **Urgente** é automática para os demais tipos de agendamento. Tarefas internas reaparecem nos dias seguintes com a prioridade escolhida, mesmo quando foram criadas sem data. A pendência usa o mesmo registro e preserva o horário original. Ao concluir ou cancelar, ela sai das pendências.
 - Arraste um compromisso no modo Dia ou Semana para mover seu horário. Arraste sua borda inferior para mudar a duração. Pelo teclado, foque a borda e use as setas para ajustar 15 minutos. A alternativa pelo menu é **Reagendar**.
 - Em caso de sobreposição, a Agenda mostra quais compromissos estão no mesmo horário. Você pode ajustar o horário ou confirmar.
 - Em **Observações, anexos e outros detalhes**, escreva observações, selecione arquivos ou cole imagens no campo de texto com **Ctrl+V**. É possível criar até 24 ocorrências diárias, semanais ou quinzenais. Os horários são avaliados juntos antes de gravar as ocorrências.
 - Clique em um compromisso para ver dados, anexos e histórico. As imagens aparecem diretamente nas **Observações internas** e podem ser abertas em tamanho maior com um clique. Use o menu de ações para editar, reagendar, transferir, convidar, concluir ou cancelar.
 - Use **Ctrl+K** para buscar seus compromissos por título, cliente ou descrição.
+
+## Clientes
+
+Em **Clientes**, clique em **Novo cliente** para cadastrar a empresa e os dados de contato. Você pode buscar um cadastro por nome, contato, telefone ou e-mail e atualizá-lo em **Editar**. Os clientes cadastrados são sugeridos no campo **Cliente ou empresa** da Agenda.
+
+Para vincular vários acessos no cadastro, informe um ID ou alias do AnyDesk por linha em **Adicionar códigos do AnyDesk**. Os dados de contato ficam disponíveis para a equipe. Os códigos são exibidos nas contas às quais foram vinculados.
 
 ## Agenda da equipe
 
