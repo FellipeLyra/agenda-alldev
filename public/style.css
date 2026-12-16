@@ -72,15 +72,21 @@ h1,h2,h3,p {margin:0}
 }
 .sidebar-bottom::before,.sidebar-bottom::after {
   content:"";position:absolute;inset:auto 0 100%;height:clamp(100px,22vh,192px);z-index:-1;pointer-events:none;
+  transform-origin:center bottom;
+  animation:sidebar-wave var(--wave-duration) ease-in-out var(--wave-delay,0ms) infinite alternate;
 }
 .sidebar-bottom::before {
+  --wave-duration:11s;--wave-low:.91;--wave-high:1.07;
   background:linear-gradient(142deg,#17407355,#1251a274);
   clip-path:polygon(0 0,12% 4%,23% 12%,34% 24%,44% 39%,54% 55%,65% 67%,77% 75%,90% 79%,100% 77%,100% 100%,0 100%);
 }
 .sidebar-bottom::after {
+  --wave-duration:15s;--wave-low:.89;--wave-high:1.09;
+  animation-delay:calc(var(--wave-delay,0ms) - 5s);
   background:linear-gradient(115deg,#174c9338,#1153ad70);
   clip-path:polygon(15% 100%,29% 96%,42% 84%,55% 66%,68% 51%,81% 41%,92% 38%,100% 38%,100% 100%);
 }
+@keyframes sidebar-wave {from{transform:scaleY(var(--wave-low))}to{transform:scaleY(var(--wave-high))}}
 @supports (clip-path:shape(from 0 0,line to 100% 100%,close)) {
   .sidebar-bottom::before {clip-path:shape(from 0 0,curve to 53% 54% with 24% 3% / 37% 28%,curve to 100% 77% with 72% 82% / 88% 84%,line to 100% 100%,line to 0 100%,close)}
   .sidebar-bottom::after {clip-path:shape(from 15% 100%,curve to 59% 62% with 32% 100% / 46% 79%,curve to 100% 38% with 75% 41% / 90% 37%,line to 100% 100%,close)}
@@ -417,6 +423,7 @@ legend {font-size:.78rem;font-weight:650}
 }
 @media (prefers-reduced-motion:reduce) {
   *, *::before, *::after {animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+  .sidebar-bottom::before,.sidebar-bottom::after {animation:none}
 }
 @media (max-height:620px) {
   .sidebar-bottom::before,.sidebar-bottom::after {height:78px;opacity:.68}

@@ -238,6 +238,7 @@ function renderConnection() {
 function navigation() {
   const u=state.me;
   const badges=currentPending().length;
+  const waveDelay=-Math.round(performance.now());
   return '<aside id="sidebar" class="sidebar '+(sidebarOpen?'expanded':'')+'"><button class="brand" data-action="nav" data-id="agenda" aria-label="Agenda Alldev">'+
     '<span class="brand-icon">'+icon('calendar',27)+'</span><span><img alt="Alldev" src="/logo-branca.png"><small>Agenda</small></span></button>'+
     '<button class="sidebar-close" type="button" data-action="mobile" aria-label="Fechar menu">'+icon('close',18)+'</button>'+
@@ -248,7 +249,7 @@ function navigation() {
         ' aria-label="'+esc(accessibleLabel)+'" title="'+esc(label)+'">'+(page===id?'<i class="nav-selection" aria-hidden="true"></i>':'')+
         icon(i,20)+'<span>'+label+'</span>'+(count?'<b aria-hidden="true">'+count+'</b>':'')+'</button>';
     }).join('')+'</nav>'+
-    '<div class="sidebar-bottom"><button class="profile" data-action="nav" data-id="settings" aria-label="Configurações de '+esc(u.name)+'"><span class="avatar">'+esc(initials(u.name))+'</span><span><strong>'+esc(u.name)+'</strong><small>'+(u.role==='admin'?'Administrador':'Colaborador')+'</small></span>'+icon('right',16)+'</button>'+
+    '<div class="sidebar-bottom" style="--wave-delay:'+waveDelay+'ms"><button class="profile" data-action="nav" data-id="settings" aria-label="Configurações de '+esc(u.name)+'"><span class="avatar">'+esc(initials(u.name))+'</span><span><strong>'+esc(u.name)+'</strong><small>'+(u.role==='admin'?'Administrador':'Colaborador')+'</small></span>'+icon('right',16)+'</button>'+
     '<button class="network" id="network" data-action="sync"></button><label class="presence"><span class="presence-dot" data-status="'+esc(state.settings.presence)+'"></span><select data-change="presence" aria-label="Disponibilidade">'+options(['Disponível','Ocupado','Ausente'],state.settings.presence)+'</select>'+icon('down',16)+'</label></div></aside>';
 }
 function header() {
