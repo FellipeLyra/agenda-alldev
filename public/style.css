@@ -171,6 +171,11 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .event-card:hover,.event-card:focus-within {background:color-mix(in srgb,var(--event) 17%,var(--surface));z-index:4}
 .event-card.dragging {opacity:.44}
 .event-card.ended {opacity:.67}
+.event-card.completed {
+  border-color:color-mix(in srgb,var(--success) 29%,var(--line));border-left-color:var(--success);
+  background:color-mix(in srgb,var(--success) 9%,var(--surface));
+}
+.event-card.completed:hover,.event-card.completed:focus-within {background:color-mix(in srgb,var(--success) 15%,var(--surface))}
 .event-open {border:0;background:none;display:flex;align-items:center;min-width:0;gap:11px;text-align:left;padding:3px 11px;width:100%;overflow:hidden}
 .event-open:focus-visible {outline-offset:-3px}
 .event-icon,.side-symbol,.stat svg {color:color-mix(in srgb,var(--event) 90%,var(--text))}
@@ -180,6 +185,13 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .event-text strong {font-size:1rem;letter-spacing:-.02em}
 .event-text small {margin-top:2px;font-size:.83rem;color:var(--muted)}
 .event-badge {align-self:center;flex-shrink:0;font-size:.71rem;padding:3px 8px;white-space:nowrap;border-radius:15px;background:color-mix(in srgb,var(--event) 14%,var(--surface));color:color-mix(in srgb,var(--event) 64%,var(--text));font-weight:700}
+.completion-badge {
+  display:inline-flex;align-items:center;gap:4px;flex:none;padding:2px 7px;border-radius:999px;white-space:nowrap;
+  background:color-mix(in srgb,var(--success) 14%,var(--surface));color:var(--success);font-size:.72rem;font-weight:700;
+}
+.completion-pending {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.event-card:is(.short,.compact) .completion-badge {padding:1px 3px}
+.event-card:is(.short,.compact) .completion-badge>span,.month-event .completion-badge>span {display:none}
 .event-card>.icon-btn {background:none;border:0;border-left:1px solid color-mix(in srgb,var(--event) 20%,transparent);border-radius:0;box-shadow:none;width:33px;height:auto;min-height:0}
 .event-card .resize {position:absolute;bottom:0;left:16%;width:68%;height:7px;border:0;padding:0;background:transparent;cursor:ns-resize;touch-action:none}
 .resize:hover,.resize:focus-visible {background:color-mix(in srgb,var(--event) 35%,transparent)}
@@ -229,6 +241,10 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .month-day {background:none;border:0;border-radius:6px;min-width:26px;min-height:24px}
 .month-day.current {background:var(--blue);color:white}
 .month-event {display:block;width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:3px;border:0;border-radius:4px;border-left:3px solid var(--event);background:color-mix(in srgb,var(--event) 15%,var(--surface));text-align:left;padding:2px 3px;font-size:.68rem}
+.month-event.completed {display:flex;align-items:center;gap:3px;border-color:var(--success);background:color-mix(in srgb,var(--success) 10%,var(--surface))}
+.month-event.completed>span:last-child {min-width:0;overflow:hidden;text-overflow:ellipsis}
+.month-event .completion-badge {padding:0 1px}
+.month-event .completion-badge svg {width:12px;height:12px}
 .month-cell>.inline {font-size:.68rem}
 .agenda-list,.page-surface {padding:15px}
 .page-surface {margin-top:2px;min-height:calc(100dvh - 105px)}
@@ -237,6 +253,8 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .records {display:grid;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .list-row {display:flex;align-items:center;gap:11px;padding:10px 12px;border:0;border-bottom:1px solid var(--line);background:var(--surface);text-align:left;width:100%;min-width:0}
 .list-row:hover,.setting-row:hover {background:var(--soft)}
+.list-row.completed {background:color-mix(in srgb,var(--success) 5%,var(--surface))}
+.list-row.completed:hover {background:color-mix(in srgb,var(--success) 10%,var(--surface))}
 .list-row:last-child {border-bottom:0}
 .list-icon {display:grid;place-items:center;height:34px;width:34px;flex:none;border-radius:8px;background:color-mix(in srgb,var(--event) 13%,var(--surface));color:color-mix(in srgb,var(--event) 82%,var(--text))}
 .request-symbol {--event:#0066ff}
@@ -244,7 +262,6 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .row-title strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.9rem}
 .row-title small,.row-date {font-size:.76rem;color:var(--muted)}
 .pill {display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:13px;background:var(--soft);font-size:.72rem;font-weight:650;flex:none}
-.pill.success {color:var(--success)}
 .empty-state {display:grid;justify-items:center;align-content:center;text-align:center;min-height:165px;gap:6px;padding:16px;color:var(--muted)}
 .empty-state>span {display:grid;place-items:center;width:43px;height:43px;background:var(--soft);border-radius:11px;color:var(--blue);margin-bottom:5px}
 .empty-state h3 {font-size:.96rem;color:var(--text)}
@@ -343,6 +360,8 @@ legend {font-size:.78rem;font-weight:650}
 #toasts {display:grid;gap:5px;position:fixed;bottom:13px;right:13px;z-index:30;pointer-events:none;max-width:calc(100vw - 25px)}
 .toast {display:flex;align-items:center;gap:7px;background:var(--surface);padding:8px 11px;border:1px solid var(--line);border-left:3px solid var(--success);border-radius:8px;box-shadow:var(--shadow);font-size:.84rem;pointer-events:auto}
 .toast.error {border-left-color:var(--danger)}
+.toast.completion {background:color-mix(in srgb,var(--success) 7%,var(--surface));font-weight:650}
+.toast.completion>svg {width:24px;height:24px;padding:4px;border-radius:50%;background:color-mix(in srgb,var(--success) 15%,var(--surface));color:var(--success)}
 .toast button {background:none;border:0;color:var(--blue);font-weight:650}
 .auth {min-height:100dvh;display:grid;grid-template-columns:minmax(260px,430px) minmax(290px,390px);justify-content:center;align-items:stretch;align-content:center;padding:18px;gap:0}
 .auth-intro,.auth-card {padding:clamp(22px,4vw,39px);min-height:420px}

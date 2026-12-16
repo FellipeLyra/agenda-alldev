@@ -45,7 +45,12 @@ const finishLabel = a => a.end.length===10 ? a.end.split('-').reverse().join('/'
 const appointmentDateLabel = a => a.start ? dateLabel(a.start) : a.dateOnly ? dayMonth.format(new Date(a.dateOnly+'T12:00'))+' · Sem horário' : dateLabel('');
 const appointmentDate = a => a.start?.slice(0,10) || a.dateOnly || '';
 const compactTime = a => a.start ? a.start.slice(11,16)+(a.end?' – '+finishLabel(a):'') : 'Sem horário';
-const ended = a => ['Cancelado','Concluído'].includes(a.status);
+const completed = a => a?.status==='Concluído';
+const ended = a => a.status==='Cancelado'||completed(a);
+const completionLabel = a => a.category==='task'?'Concluída':'Concluído';
+const completionStatus = a => completionLabel(a)+(a.pending?' · sincronização pendente':'');
+const completionBadge = a => '<span class="completion-badge" title="'+esc(completionStatus(a))+'">'+icon('check',14)+
+  '<span>'+esc(completionLabel(a))+'</span>'+(a.pending?'<small class="completion-pending">Sincronização pendente</small>':'')+'</span>';
 const idAttr = id => ' data-id="'+esc(id)+'"';
 const symbol = (name,size) => icon(name,size);
 const iconButton = (action,i,label,extra='') => '<button class="icon-btn" type="button" data-action="'+action+'" title="'+esc(label)+'" aria-label="'+esc(label)+'" '+extra+'>'+icon(i,19)+'</button>';
@@ -87,6 +92,16 @@ function announce(message, kind='ok', action) {
   if (action) toast.querySelector('button').addEventListener('click',()=>{ toast.remove(); action.run(); });
   toasts.append(toast);
   setTimeout(()=>toast.remove(),action?12000:5200);
+}
+function showCompletion(a,undo) {
+  const message=a.category==='task'?'Tarefa concluída':'Compromisso concluído';
+  announce(message+(a.pending?' neste dispositivo.':'.'),'completion',undo);
+  const timing=motionTiming();
+  if (!timing) return;
+  const selector='[data-action="detail"][data-id="'+CSS.escape(a.id)+'"] .completion-badge';
+  for (const badge of root.querySelectorAll(selector)) {
+    badge.animate([{transform:'scale(.86)',opacity:.55},{transform:'scale(1.08)',offset:.58},{transform:'none',opacity:1}],timing);
+  }
 }
 async function api(path, data, options={}) {
   let res;
@@ -308,12 +323,14 @@ function layouts(list,d) {
 function eventCard(item,d,first,scale,compact,isReadOnly) {
   const { a,start,end,col,count } = item, c=category(a.category);
   const editable=a.writable && !ended(a) && !isReadOnly;
-  const badge=a.pending ? 'Pendente' : a.transferFrom ? 'Transferência' : a.participants?.length ? a.participants.length+1+' participantes' : a.status;
+  const done=completed(a);
+  const badge=done ? completionStatus(a) : a.pending ? 'Pendente' : a.transferFrom ? 'Transferência' : a.participants?.length ? a.participants.length+1+' participantes' : a.status;
   const style='--event:'+esc(c.color)+';--top:'+((start-first)*scale)+'px;--height:'+Math.max(25,(end-start)*scale)+'px;--col:'+col+';--count:'+count;
-  return '<div class="event-card '+(compact?'compact ':'')+((end-start)*scale<46?'short ':'')+(ended(a)?'ended':'')+'" style="'+style+'"'+idAttr(a.id)+' data-when="'+civil(d)+'"'+(editable&&a.end.length!==10?' draggable="true"':'')+'>'+
+  return '<div class="event-card '+(compact?'compact ':'')+((end-start)*scale<46?'short ':'')+(done?'completed':ended(a)?'ended':'')+'" style="'+style+'"'+idAttr(a.id)+' data-when="'+civil(d)+'"'+(editable&&a.end.length!==10?' draggable="true"':'')+'>'+
     '<button class="event-open" data-action="detail"'+idAttr(a.id)+' aria-label="'+esc(a.title+', '+compactTime(a)+(badge?', '+badge:''))+'">'+
     '<span class="event-icon">'+icon(a.transferFrom?'repeat':c.icon,22)+'</span><span class="event-text"><strong>'+esc(a.title)+'</strong><small>'+esc(compactTime(a))+
-    (!compact?' · '+esc(a.restricted ? c.name : a.client || c.name):'')+'</small></span>'+(!compact&&badge?'<span class="event-badge">'+esc(badge)+'</span>':'')+'</button>'+
+    (!compact?' · '+esc(a.restricted ? c.name : a.client || c.name):'')+'</small></span>'+
+    (done?completionBadge(a):!compact&&badge?'<span class="event-badge">'+esc(badge)+'</span>':'')+'</button>'+
     (editable?iconButton('event-menu','more','Ações do compromisso',idAttr(a.id))+
       (a.end.length===16?'<button class="resize" type="button" data-resize="'+esc(a.id)+'" aria-label="Redimensionar duração. Use as setas para ajustar 15 minutos."></button>':''):'')+'</div>';
 }
@@ -337,7 +354,7 @@ function timeline(days, lists, titles, editable, compact=false) {
   }).join('');
   const untimed=days.map((d,i)=>lists[i].filter(a=>!a.start&&a.dateOnly===civil(d)));
   const datedRow=untimed.some(items=>items.length)?'<div class="timeline-head timeline-dated"><span>Sem horário</span>'+untimed.map(items=>'<div>'+
-    items.map(a=>'<button class="month-event" data-action="detail"'+idAttr(a.id)+' style="--event:'+category(a.category).color+'">'+esc(a.title)+'</button>').join('')+'</div>').join('')+'</div>':'';
+    items.map(a=>calendarChip(a,a.title)).join('')+'</div>').join('')+'</div>':'';
   return '<div class="timeline-scroll"><div class="timeline '+(compact?'multi':'')+'" style="--body-height:'+height+'px;--days:'+days.length+'">'+
     (titles.length?'<div class="timeline-head"><span></span>'+titles.map(t=>'<strong>'+esc(t)+'</strong>').join('')+'</div>':'')+
     datedRow+'<div class="timeline-body">'+labels+cols+'</div></div></div>';
@@ -348,18 +365,25 @@ function calendarMatrix(d) {
   return Array.from({ length:count },(_,i)=>addDay(start,i));
 }
 const dayNames=['D','S','T','Q','Q','S','S'];
+function calendarChip(a,label) {
+  const done=completed(a);
+  return '<button class="month-event'+(done?' completed':'')+'" data-action="detail"'+idAttr(a.id)+' style="--event:'+category(a.category).color+'"'+
+    (done?' aria-label="'+esc(label+', '+completionStatus(a))+'"':'')+'>'+
+    (done?completionBadge(a)+'<span>'+esc(label)+'</span>':esc(label))+'</button>';
+}
 function monthGrid(list) {
   return '<div class="month-grid">'+['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(n=>'<div class="month-label">'+n+'</div>').join('')+calendarMatrix(date).map(d=>{
     const items=[...list.filter(a=>!a.start&&a.dateOnly===civil(d)),...dayEvents(list,d)];
     return '<div class="month-cell '+(d.getMonth()!==date.getMonth()?'muted':'')+'"><button class="month-day '+(civil(d)===civil(new Date())?'current':'')+'" data-action="open-day"'+idAttr(civil(d))+' aria-label="'+esc(dayMonth.format(d))+'">'+d.getDate()+'</button>'+
-      items.slice(0,3).map(a=>'<button class="month-event" data-action="detail"'+idAttr(a.id)+' style="--event:'+category(a.category).color+'">'+esc((a.start?compactTime(a).slice(0,5)+' ':'')+a.title)+'</button>').join('')+
+      items.slice(0,3).map(a=>calendarChip(a,(a.start?a.start.slice(11,16)+' ':'')+a.title)).join('')+
       (items.length>3?'<button class="inline" data-action="open-day"'+idAttr(civil(d))+'>+'+(items.length-3)+' compromissos</button>':'')+'</div>';
   }).join('')+'</div>';
 }
 function listRow(a,teamMode=false) {
   const c=category(a.category);
-  return '<button class="list-row" data-action="detail"'+idAttr(a.id)+'><span class="list-icon" style="--event:'+c.color+'">'+icon(c.icon,20)+'</span><span class="row-title"><strong>'+esc(a.title)+'</strong><small>'+esc([a.client,c.name,teamMode?person(a.owner):''].filter(Boolean).join(' · '))+'</small></span><span class="row-date">'+esc(appointmentDateLabel(a))+'</span>'+
-    '<span class="pill '+(a.status==='Concluído'?'success':'')+'">'+esc(a.pending?'Pendente':a.status || 'Ocupado')+'</span>'+icon('right',17)+'</button>';
+  const done=completed(a);
+  return '<button class="list-row'+(done?' completed':'')+'" data-action="detail"'+idAttr(a.id)+'><span class="list-icon" style="--event:'+c.color+'">'+icon(c.icon,20)+'</span><span class="row-title"><strong>'+esc(a.title)+'</strong><small>'+esc([a.client,c.name,teamMode?person(a.owner):''].filter(Boolean).join(' · '))+'</small></span><span class="row-date">'+esc(appointmentDateLabel(a))+'</span>'+
+    (done?completionBadge(a):'<span class="pill">'+esc(a.pending?'Pendente':a.status || 'Ocupado')+'</span>')+icon('right',17)+'</button>';
 }
 function agendaMain(all) {
   const teamPage=page==='team';
@@ -603,7 +627,8 @@ async function detail(id) {
   const readonly=!a.writable || (page==='team' && team!==own() && (!compare || a.owner!==own()));
   const properties=[['Tipo',c.name],['Horário',appointmentDateLabel(a)+(a.end?' até '+finishLabel(a):'')],['Responsável',person(a.owner)],['Status',a.status || 'Ocupado'],['Cliente',a.client],['Prioridade',a.priority],['Participantes',a.participants?.map(person).join(', ')],['Transferido por',a.transferFrom?person(a.transferFrom):'']];
   openModal(a.title,
-    '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+
+    '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+
+      (label==='Status'&&completed(a)?completionBadge(a):esc(v))+'</dd></div>').join('')+'</dl>'+
     (a.description?'<h3>Descrição</h3><p class="preserve">'+esc(a.description)+'</p>':'')+(a.notes?'<h3>Observações internas</h3><p class="preserve">'+esc(a.notes)+'</p>':'')+
     (!readonly?'<div class="button-row detail-actions">'+button('edit','Editar','edit','primary',idAttr(id))+button('duplicate','Duplicar','copy','secondary',idAttr(id))+
       (!ended(a)?button('transfer','Transferir atendimento','repeat','secondary',idAttr(id))+button('invite','Convidar','users','secondary',idAttr(id))+button('finish','Concluir','check','secondary',idAttr(id)):'')+'</div>':'')+
@@ -748,10 +773,12 @@ async function mark(a, status) {
   const original=a.status;
   const reversal= !['Cancelado','Concluído'].includes(original) && a.status!=='Aguardando transferência' &&
     !state.requests.some(r=>r.appointment===a.id && !['Recusada','Finalizada'].includes(r.status));
-  announce(status==='Concluído'?'Atendimento concluído.':'Compromisso cancelado.','ok',reversal?{ label:'Desfazer',run:async()=>{
+  const undo=reversal?{ label:'Desfazer',run:async()=>{
     try { const current=appointments().find(x=>x.id===a.id);await operation('edit',{ id:a.id,version:current.version,status:original },{ offline:true,confirmable:true });announce('Status restaurado.'); }
     catch(error){announce(error.message,'error');}
-  }}:undefined);
+  }}:undefined;
+  if (status==='Concluído') showCompletion(appointments().find(item=>item.id===a.id)||a,undo);
+  else announce('Compromisso cancelado.','ok',undo);
 }
 function navigate(step) {
   if (view==='Mês' && !(page==='team'&&compare)) date=monthAt(date,step);
@@ -942,6 +969,7 @@ async function readFiles(form) {
 }
 async function submit(form) {
   const input=new FormData(form), data=Object.fromEntries(input), type=form.dataset.form;
+  let newlyCompleted;
   if (['register','user','password'].includes(type) && (data.password||'')!==(data.confirmPassword||''))
     throw new Error('As senhas não coincidem.');
   if (type==='register') {
@@ -973,8 +1001,10 @@ async function submit(form) {
     const d={ ...data,...scheduleValues(data),id:form.dataset.id||uid(),files:await readFiles(form) };
     if (form.dataset.id) {
       d.version=Number(form.dataset.version);
+      const completedNow=d.status==='Concluído'&&!completed(appointments().find(item=>item.id===d.id));
       await operation('edit',d,{ offline:true,confirmable:true });
-      announce('Compromisso atualizado.');
+      if (completedNow) newlyCompleted=appointments().find(item=>item.id===d.id);
+      if (!newlyCompleted) announce('Compromisso atualizado.');
     } else if (d.owner!==own()) {
       if(d.files.length)throw new Error('Adicione anexos após o aceite, no compromisso atribuído.');
       await operation('send',{ ...d,kind:'Atribuição',recipient:d.owner });
@@ -1017,6 +1047,7 @@ async function submit(form) {
   }
   if(modal.open)modal.close();
   render();
+  if(newlyCompleted) showCompletion(newlyCompleted);
 }
 document.addEventListener('click',event=>{
   const element=event.target.closest('[data-action]');
