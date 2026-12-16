@@ -216,8 +216,8 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .resize:hover,.resize:focus-visible {background:color-mix(in srgb,var(--event) 35%,transparent)}
 .event-card.short .event-icon {display:none}
 .event-card.short .event-text small,.event-card.short .event-badge {display:none}
-.event-card .task-status-badge {max-width:48%;overflow:hidden;text-overflow:ellipsis}
-.event-card:is(.short,.compact) .task-status-badge {display:block;padding:1px 4px;font-size:.64rem}
+.event-card .appointment-status-badge {max-width:48%;overflow:hidden;text-overflow:ellipsis}
+.event-card:is(.short,.compact) .appointment-status-badge {display:block;padding:1px 4px;font-size:.64rem}
 .event-card.compact {border-left-width:3px;left:calc(2px + var(--col)*100%/var(--count));width:calc(100%/var(--count) - 4px)}
 .event-card.compact .event-open {gap:4px;padding-inline:4px}
 .event-card.compact .event-icon {display:none}
@@ -285,18 +285,25 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .kanban-column.completed>h2 svg {color:var(--success)}
 .kanban-column.drop-ready {border-color:var(--blue);background:color-mix(in srgb,var(--blue) 8%,var(--surface))}
 .kanban-empty {border:1px dashed var(--line);border-radius:9px;padding:12px;text-align:center;color:var(--muted);font-size:.82rem}
-.kanban-card {display:grid;gap:7px;min-width:0;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--surface);box-shadow:var(--shadow)}
+.kanban-card {
+  display:grid;gap:7px;min-width:0;padding:10px;border:1px solid var(--line);border-inline-start:4px solid var(--category-color);
+  border-radius:9px;background:color-mix(in srgb,var(--category-color) 6%,var(--surface));box-shadow:var(--shadow);
+}
+.kanban-category {
+  display:inline-flex;align-items:center;justify-self:start;gap:5px;padding:3px 7px;border-radius:6px;
+  background:color-mix(in srgb,var(--category-color) 13%,var(--surface));font-size:.72rem;font-weight:650;
+}
+.kanban-category svg {color:color-mix(in srgb,var(--category-color) 70%,var(--text));flex:none}
 .kanban-card[draggable="true"] {cursor:grab}
 .kanban-card.dragging {opacity:.46}
-.kanban-card.completed {border-color:color-mix(in srgb,var(--success) 31%,var(--line))}
 .kanban-card-title {
   display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;text-align:left;
   padding:0;border:0;background:none;font-size:.9rem;overflow-wrap:anywhere;
 }
 .kanban-card-title:hover {color:var(--blue)}
 .kanban-card>small {color:var(--muted);font-size:.75rem;overflow-wrap:anywhere}
-.kanban-card select,.task-status-control select {min-width:0;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font-size:.8rem}
-.task-status-control {display:flex;align-items:center;gap:8px;margin-top:10px;font-size:.83rem}
+.kanban-card select,.appointment-status-control select {min-width:0;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font-size:.8rem}
+.appointment-status-control {display:flex;align-items:center;gap:8px;margin-top:10px;font-size:.83rem}
 .records {display:grid;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .list-row {display:flex;align-items:center;gap:11px;padding:10px 12px;border:0;border-bottom:1px solid var(--line);background:var(--surface);text-align:left;width:100%;min-width:0}
 .list-row:hover,.setting-row:hover {background:var(--soft)}
@@ -472,7 +479,7 @@ legend {font-size:.78rem;font-weight:650}
   .agenda-toolbar {padding:8px}
   .timeline-scroll {padding-inline:6px}
   .timeline-head,.timeline-body {grid-template-columns:47px repeat(var(--days),minmax(0,1fr))}
-  .event-badge:not(.task-status-badge) {display:none}
+  .event-badge:not(.appointment-status-badge) {display:none}
   .date-tools,.agenda-tools {gap:4px}
   .row-date {display:none}
   .app-main {padding-inline:7px}

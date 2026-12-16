@@ -101,21 +101,24 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     assert.equal(a.start,'');
   });
 
-  await t.test('colunas do Kanban são status compartilhados de tarefas',async()=>{
+  await t.test('colunas do Kanban são status compartilhados entre todos os tipos de agendamento',async()=>{
     const first=await fellipe.action('taskStatus',{name:'  Em   revisão '});
-    const second=await joao.action('taskStatus',{name:'Bloqueada'});
+    const second=await joao.action('appointmentStatus',{name:'Bloqueada'});
     assert.equal(first,'Em revisão');
     assert.equal(second,'Bloqueada');
     assert.equal((await joao.operation('taskStatus',{name:'em revisao'})).status,409);
     assert.equal((await joao.operation('taskStatus',{name:'concluido'})).status,409);
     const state=await fellipe.ok('state');
-    assert.deepEqual(state.taskStatuses.slice(-4),[first,second,'Concluído','Cancelado']);
-    assert.ok(!(await joao.ok('state')).statuses.includes(first));
+    assert.deepEqual(state.statuses.slice(-4),[first,second,'Concluído','Cancelado']);
+    assert.deepEqual(state.taskStatuses,state.statuses);
+    assert.ok((await joao.ok('state')).statuses.includes(first));
     const id=await fellipe.action('create',{title:'Revisar o cronograma',category:'task',status:first});
     assert.equal((await joao.operation('edit',{id,version:1,status:second})).status,403);
     await fellipe.action('edit',{id,version:1,status:second});
     assert.equal(appointment(await fellipe.ok('state'),id).status,second);
-    assert.equal((await fellipe.operation('create',{title:'Atendimento de teste',category:'service',status:first})).status,400);
+    const meeting=await fellipe.action('create',{title:'Reunião de teste',category:'meeting',status:first});
+    await fellipe.action('edit',{id:meeting,version:1,status:second});
+    assert.equal(appointment(await fellipe.ok('state'),meeting).status,second);
   });
 
   await t.test('término opcional é preservado na agenda, na recorrência e no aceite',async()=>{

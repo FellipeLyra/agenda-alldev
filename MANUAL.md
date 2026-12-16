@@ -36,9 +36,9 @@ Em **Configurações**, ajuste a jornada, os dias úteis, o almoço, a duração
 
 ## Kanban
 
-Abra **Kanban** na barra lateral para ver suas tarefas agrupadas por status. Arraste um cartão para outra coluna ou escolha o novo status no próprio cartão. Na Agenda, abra a tarefa e use **Alterar status**. As duas telas usam o mesmo registro e a mudança aparece no histórico.
+Abra **Kanban** na barra lateral para ver seus agendamentos agrupados por status. Os cartões usam as cores e os nomes das categorias da Agenda. O quadro inclui os agendamentos pelos quais você responde e aqueles dos quais participa. O responsável pode arrastar o cartão para outra coluna ou escolher o status no próprio cartão. Na Agenda, abra o agendamento e use **Alterar status**. As duas telas usam o mesmo registro e a mudança aparece no histórico.
 
-Clique em **Nova coluna** e informe um nome. A coluna cria um status para tarefas, que fica disponível no formulário da Agenda e no quadro dos demais colaboradores.
+Clique em **Nova coluna** e informe um nome. A coluna cria um status para qualquer tipo de agendamento, que fica disponível no formulário da Agenda e no quadro dos demais colaboradores.
 
 ## Quando o servidor fica offline
 
