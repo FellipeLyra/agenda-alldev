@@ -12,6 +12,13 @@ export function anyDeskKey(code='') {
   return /^[\d\s]+$/.test(code)?code.replace(/\s+/g,''):code.toLocaleLowerCase('pt-BR');
 }
 
+export function scheduleOrderError(start,end) {
+  if (!start||!end) return '';
+  if (end.slice(0,10)<start.slice(0,10)) return 'A data de término não pode ser anterior à data de início.';
+  if (end.length>10&&end<=start) return 'A hora de término deve ser posterior à hora de início.';
+  return '';
+}
+
 export function shiftCivilDay(value, days) {
   return new Date(Date.parse(value+'Z') + days*86400000).toISOString().slice(0,16);
 }

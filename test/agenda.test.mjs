@@ -218,7 +218,12 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     const id=await fellipe.action('create',data);
     const interval=await fellipe.action('create',{...data,start:'2030-02-01T08:00',end:'2030-02-01T10:00'});
     assert.equal(appointment(await fellipe.ok('state'),id).end,'');
-    assert.equal((await fellipe.operation('edit',{id,version:1,start,end:'2030-01-31'})).status,400);
+    const earlier=await fellipe.operation('edit',{id,version:1,start,end:'2030-01-31'});
+    assert.equal(earlier.status,400);
+    assert.equal(earlier.body.error,'A data de término não pode ser anterior à data de início.');
+    const sameTime=await fellipe.operation('edit',{id,version:1,start,end:start});
+    assert.equal(sameTime.status,400);
+    assert.equal(sameTime.body.error,'A hora de término deve ser posterior à hora de início.');
     assert.equal((await fellipe.operation('edit',{id,version:1,start,end:'2030-02-01'})).body.overlap,true);
     await fellipe.action('edit',{id:interval,version:1,status:'Cancelado'});
     await fellipe.action('edit',{id,version:1,start,end:'2030-02-01'});

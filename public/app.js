@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { anyDeskKey, companyKey, minutesAvailable } from './calendar-core.js';
+import { anyDeskKey, companyKey, minutesAvailable, scheduleOrderError } from './calendar-core.js';
 
 const root = document.querySelector('#root');
 const modal = document.querySelector('#dialog');
@@ -758,6 +758,7 @@ function openModal(title, body, className='') {
   draftKey=undefined;
   modal.className=className;
   modal.innerHTML='<div class="dialog-head"><h2 id="dialog-title">'+esc(title)+'</h2>'+iconButton('close','close','Fechar')+'</div><div class="dialog-content">'+body+'</div>';
+  validateScheduleFields(modal.querySelector('form'));
   modal.showModal();
   modalMotion=enterContent(modal,motionTiming(),modal.classList.contains('drawer')?'translateX(18px)':undefined);
 }
@@ -770,10 +771,27 @@ const scheduleFields = (start='',end='',required=false) =>
   '<div class="full">'+textField('start','Início',start,'type="datetime-local" '+(required?'required':''))+'</div>'+
   textField('endDate','Data de término (opcional)',end.slice(0,10),'type="date"')+
   textField('endTime','Hora de término (opcional)',end.slice(11),'type="time"')+
+  '<small class="form-error full" data-schedule-error role="status" hidden></small>'+
   '<small class="full subtle">Só a hora usa o dia do início. Só a data ocupa até o fim do dia escolhido.</small>';
 function scheduleValues({start='',endDate='',endTime=''}) {
   const end=endTime ? (endDate || start.slice(0,10))+'T'+endTime : endDate;
   return {start,end};
+}
+function validateScheduleFields(form) {
+  const fields=form?.elements;
+  if (!fields?.endDate) return '';
+  const {start,endDate,endTime}=fields;
+  const day=start.disabled?'':start.value.slice(0,10);
+  endDate.min=day;
+  const values=scheduleValues({start:start.value,endDate:endDate.value,endTime:endTime.value});
+  const error=day?scheduleOrderError(values.start,values.end):'';
+  const earlierDate=Boolean(error&&endDate.value&&endDate.value<day);
+  endDate.setCustomValidity(earlierDate?error:'');
+  endTime.setCustomValidity(earlierDate?'':error);
+  const feedback=form.querySelector('[data-schedule-error]');
+  if (feedback.textContent!==error) feedback.textContent=error;
+  feedback.hidden=!error;
+  return error;
 }
 const filesField = '<div class="full attachment-field"><label>Anexos<input name="files" type="file" multiple data-change="files"></label>'+
   '<small class="subtle">Selecione arquivos ou cole uma imagem no campo de texto com Ctrl+V. Até seis arquivos de 5 MB.</small>'+
@@ -902,6 +920,7 @@ function setUnscheduled(form,value) {
   for (const k of ['start','endDate','endTime']) form.elements[k].disabled=value;
   form.elements.dateOnly.disabled=!value;
   form.querySelector('.date-only-field').hidden=!value;
+  validateScheduleFields(form);
 }
 async function detail(id) {
   const a=appointments().find(x=>x.id===id);
@@ -1393,6 +1412,8 @@ function setFiles(input,files) {
   renderFileQueue(input);
 }
 async function submit(form) {
+  const scheduleError=validateScheduleFields(form);
+  if (scheduleError) throw new Error(scheduleError);
   const input=new FormData(form), data=Object.fromEntries(input), type=form.dataset.form;
   let newlyCompleted;
   if (['register','user','password'].includes(type) && (data.password||'')!==(data.confirmPassword||''))
@@ -1531,6 +1552,7 @@ function saveAppointmentDraft(form) {
 }
 document.addEventListener('input',event=>{
   const el=event.target;
+  if (['start','endDate','endTime'].includes(el.name)) validateScheduleFields(el.form);
   if(el.id==='search-input')searchResult(el.value);
   if(el.id==='customer-search') {
     customerSearch=el.value;
@@ -1555,6 +1577,7 @@ document.addEventListener('input',event=>{
 });
 document.addEventListener('change',event=>{
   const el=event.target;
+  if (['start','endDate','endTime'].includes(el.name)) validateScheduleFields(el.form);
   if(el.dataset.change==='saved-anydesk'&&el.value){
     el.form.elements.anydesk.value=el.value;
     el.form.elements.anydeskName.value=companyCodes(el.form.elements.client.value).find(entry=>entry.code===el.value)?.name||'';

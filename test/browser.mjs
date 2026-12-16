@@ -152,6 +152,25 @@ try{
     const data=(await call('state',undefined,auth.cookie)).body;
     assert.equal(data.appointments.find(a=>a.title===title)?.end,expected);
   }
+  await click('[data-action="new"]');
+  const startField=page.getByLabel('Início',{exact:true});
+  const endDateField=page.getByLabel('Data de término (opcional)');
+  const endTimeField=page.getByLabel('Hora de término (opcional)');
+  await startField.fill('2030-01-09T12:00');
+  assert.equal(await endDateField.getAttribute('min'),'2030-01-09');
+  await endDateField.fill('2030-01-08');
+  await page.getByText('A data de término não pode ser anterior à data de início.',{exact:true}).waitFor();
+  assert.equal(await endDateField.evaluate(field=>field.validity.valid),false);
+  await endDateField.fill('2030-01-09');
+  assert.equal(await endDateField.evaluate(field=>field.validity.valid),true);
+  await endTimeField.fill('11:59');
+  await page.getByText('A hora de término deve ser posterior à hora de início.',{exact:true}).waitFor();
+  assert.equal(await endTimeField.evaluate(field=>field.validity.valid),false);
+  await endTimeField.fill('12:01');
+  assert.equal(await endTimeField.evaluate(field=>field.validity.valid),true);
+  await endDateField.fill('');
+  await endTimeField.fill('');
+  await click('dialog [data-action="close"]');
   const noEndCard=page.locator('.event-card').filter({hasText:'Compromisso sem término'});
   assert.ok((await noEndCard.boundingBox()).height>=32);
   await noEndCard.getByText('Empresa Horizonte',{exact:true}).waitFor();

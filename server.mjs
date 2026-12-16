@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unw
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { anyDeskKey, companyKey, isCivilMinute, shiftCivilDay } from './public/calendar-core.js';
+import { anyDeskKey, companyKey, isCivilMinute, scheduleOrderError, shiftCivilDay } from './public/calendar-core.js';
 import { connectionIdentity, createConnectionKey, startNetworkDiscovery } from './network-discovery.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -170,8 +170,9 @@ function schedule(start, end) {
   required(isCivilMinute(start), 'Informe uma data e hora de início válidas.');
   if (end) {
     const dateOnly = typeof end === 'string' && end.length === 10;
-    required(dateOnly ? isCivilMinute(end+'T00:00') && end>=start.slice(0,10) : isCivilMinute(end) && end>start,
-      'Informe um término válido e posterior ao início.');
+    required(isCivilMinute(dateOnly?end+'T00:00':end),'Informe uma data e hora de término válidas.');
+    const orderError=scheduleOrderError(start,end);
+    required(!orderError,orderError);
   }
   return { start, end };
 }
