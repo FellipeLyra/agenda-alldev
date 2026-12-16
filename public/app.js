@@ -9,6 +9,7 @@ navHint.className='nav-hint';
 navHint.setAttribute('aria-hidden','true');
 document.body.append(navHint);
 const storage = 'agenda-alldev:';
+const kanbanDragType = 'application/x-agenda-alldev-task';
 const local = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(storage+key)) ?? fallback; } catch { return fallback; } },
   set(key,value) { localStorage.setItem(storage+key,JSON.stringify(value)); },
@@ -27,6 +28,7 @@ const pages = [
   ['agenda','Minha Agenda','calendar','Organize seus atendimentos, reuniões e compromissos.'],
   ['team','Agenda da Equipe','users','Consulte a disponibilidade e os horários da equipe.'],
   ['inbox','Caixa de Entrada','inbox','Acompanhe solicitações, transferências e convites.'],
+  ['kanban','Kanban','kanban','Organize suas tarefas em colunas e acompanhe o status de cada uma.'],
   ['work','Atendimentos','headset','Gerencie seus atendimentos agendados e sem horário.'],
   ['history','Histórico','history','Consulte o registro de alterações e o andamento dos atendimentos.'],
   ['settings','Configurações','settings','Personalize sua agenda e administre o ambiente local.'],
@@ -63,6 +65,10 @@ const completionLabel = a => a.category==='task'?'Concluída':'Concluído';
 const completionStatus = a => completionLabel(a)+(a.pending?' · sincronização pendente':'');
 const completionBadge = a => '<span class="completion-badge" title="'+esc(completionStatus(a))+'">'+icon('check',14)+
   '<span>'+esc(completionLabel(a))+'</span>'+(a.pending?'<small class="completion-pending">Sincronização pendente</small>':'')+'</span>';
+const taskStatuses = () => state.taskStatuses ?? state.statuses;
+const statusOptions = (category,current) => (category==='task'?taskStatuses():state.statuses)
+  .filter(status=>status!=='Aguardando transferência'||status===current);
+const canMoveTask = a => a?.category==='task'&&a.writable&&a.status!=='Aguardando transferência';
 const idAttr = id => ' data-id="'+esc(id)+'"';
 const symbol = (name,size) => icon(name,size);
 const iconButton = (action,i,label,extra='') => '<button class="icon-btn" type="button" data-action="'+action+'" title="'+esc(label)+'" aria-label="'+esc(label)+'" '+extra+'>'+icon(i,19)+'</button>';
@@ -185,7 +191,7 @@ async function refresh() {
         state=empty; lastNotice=undefined; loginView='login'; net='Conectado';
       } else { announce(error.message,'error'); }
     }
-    if (!resize && !document.querySelector('.event-card.dragging') && !document.activeElement?.matches('#root form input, #root form select, #root form textarea')) {
+    if (!resize && !document.querySelector('.event-card.dragging,.kanban-card.dragging') && !document.activeElement?.matches('#root form input, #root form select, #root form textarea')) {
       const target=own()?'.app-main > :is(.workspace,.page-surface)':'.auth-card';
       render(wasSignedIn!==Boolean(own())?target:undefined);
     }
@@ -340,13 +346,15 @@ function eventCard(item,d,first,scale,compact,isReadOnly) {
   const { a,start,end,col,count } = item, c=category(a.category);
   const editable=a.writable && !ended(a) && !isReadOnly;
   const done=completed(a);
-  const badge=done ? completionStatus(a) : a.pending ? 'Pendente' : a.transferFrom ? 'Transferência' : a.participants?.length ? a.participants.length+1+' participantes' : a.status;
+  const badge=done ? completionStatus(a) : a.category==='task' ? a.status :
+    a.pending ? 'Pendente' : a.transferFrom ? 'Transferência' : a.participants?.length ? a.participants.length+1+' participantes' : a.status;
   const style='--event:'+esc(c.color)+';--top:'+((start-first)*scale)+'px;--height:'+Math.max(25,(end-start)*scale)+'px;--col:'+col+';--count:'+count;
   return '<div class="event-card '+(compact?'compact ':'')+((end-start)*scale<46?'short ':'')+(done?'completed':ended(a)?'ended':'')+'" style="'+style+'"'+idAttr(a.id)+' data-when="'+civil(d)+'"'+(editable&&a.end.length!==10?' draggable="true"':'')+'>'+
     '<button class="event-open" data-action="detail"'+idAttr(a.id)+' aria-label="'+esc(a.title+', '+compactTime(a)+(badge?', '+badge:''))+'">'+
     '<span class="event-icon">'+icon(a.transferFrom?'repeat':c.icon,22)+'</span><span class="event-text"><strong>'+esc(a.title)+'</strong><small>'+esc(compactTime(a))+
     (!compact?' · '+esc(a.restricted ? c.name : a.client || c.name):'')+'</small></span>'+
-    (done?completionBadge(a):!compact&&badge?'<span class="event-badge">'+esc(badge)+'</span>':'')+'</button>'+
+    (done?completionBadge(a):badge&&(!compact||a.category==='task')?
+      '<span class="event-badge'+(a.category==='task'?' task-status-badge':'')+'" title="'+esc(badge)+'">'+esc(badge)+'</span>':'')+'</button>'+
     (editable?iconButton('event-menu','more','Ações do compromisso',idAttr(a.id))+
       (a.end.length===16?'<button class="resize" type="button" data-resize="'+esc(a.id)+'" aria-label="Redimensionar duração. Use as setas para ajustar 15 minutos."></button>':''):'')+'</div>';
 }
@@ -383,8 +391,9 @@ function calendarMatrix(d) {
 const dayNames=['D','S','T','Q','Q','S','S'];
 function calendarChip(a,label) {
   const done=completed(a);
+  const status=done?completionStatus(a):a.category==='task'?a.status:'';
   return '<button class="month-event'+(done?' completed':'')+'" data-action="detail"'+idAttr(a.id)+' style="--event:'+category(a.category).color+'"'+
-    (done?' aria-label="'+esc(label+', '+completionStatus(a))+'"':'')+'>'+
+    (status?' aria-label="'+esc(label+', '+status)+'" title="'+esc(status)+'"':'')+'>'+
     (done?completionBadge(a)+'<span>'+esc(label)+'</span>':esc(label))+'</button>';
 }
 function monthGrid(list) {
@@ -495,9 +504,11 @@ function render(animateSelector,timing) {
   const all=appointments();
   const agenda=['agenda','team'].includes(page);
   const panel=page==='agenda'&&!hideSide;
+  const boardScroll=root.querySelector('.kanban-board')?.scrollLeft;
   root.innerHTML='<div class="app-shell'+(sidebarIsCompact()?' sidebar-compact':'')+'">'+navigation()+'<div class="sidebar-scrim" aria-hidden="true" data-action="mobile"></div><main class="app-main">'+header()+
     (agenda?'<div class="workspace '+(panel?'with-panel':'')+'">'+agendaMain(all)+(panel?rightPanel(all):'')+'</div>':
-      '<section class="page-surface">'+(page==='inbox'?inboxPage():page==='work'?workPage(all):page==='history'?historyPage(all):settingsPage())+'</section>')+'</main></div>';
+      '<section class="page-surface">'+(page==='inbox'?inboxPage():page==='kanban'?kanbanPage(all):page==='work'?workPage(all):page==='history'?historyPage(all):settingsPage())+'</section>')+'</main></div>';
+  if (page==='kanban' && boardScroll) root.querySelector('.kanban-board').scrollLeft=boardScroll;
   renderConnection(); tick();
   if (animateSelector) enterContent(root.querySelector(animateSelector),timing);
 }
@@ -540,6 +551,35 @@ function inboxPage() {
     (list.length?'<div class="records">'+list.map(r=>'<button class="list-row" data-action="request-detail"'+idAttr(r.id)+'><span class="list-icon request-symbol">'+icon(r.kind==='Convite'?'users':r.kind==='Transferência'?'repeat':'inbox',20)+'</span><span class="row-title"><strong>'+esc(r.title)+'</strong><small>'+esc(r.kind+' · '+person(r.sender)+' → '+person(r.recipient)+(r.client?' · '+r.client:''))+'</small></span><span class="row-date">'+esc(dateLabel(r.start))+'</span><span class="pill">'+esc(r.status)+'</span>'+icon('right',17)+'</button>').join('')+'</div>':
       blank('inbox','Nenhuma solicitação nesta seção','As atividades compartilhadas aparecerão aqui.'))+'</div>';
 }
+function taskStatusControl(a,label) {
+  return '<select data-change="task-status"'+idAttr(a.id)+' aria-label="'+esc(label)+'">'+
+    options(statusOptions('task',a.status),a.status)+'</select>';
+}
+function kanbanPage(all) {
+  const tasks=taskSet(own(),all).filter(a=>a.category==='task');
+  const groups=new Map();
+  for (const task of tasks) {
+    if (!groups.has(task.status)) groups.set(task.status,[]);
+    groups.get(task.status).push(task);
+  }
+  const optional=['Aguardando transferência','Transferido','Cancelado'];
+  const columns=taskStatuses().filter(status=>!optional.includes(status)||groups.has(status));
+  return '<div class="page-tools"><div class="button-row">'+button('new-task','Nova tarefa','plus','primary')+
+    button('new-column','Nova coluna','kanban','secondary',net==='Offline'?'disabled':'')+'</div></div>'+
+    '<div class="kanban-board" role="region" aria-label="Quadro de tarefas" tabindex="0">'+columns.map(status=>{
+      const cards=groups.get(status) || [];
+      const done=status==='Concluído';
+      return '<section class="kanban-column'+(done?' completed':'')+'"'+(status==='Aguardando transferência'?'':' data-kanban-status="'+esc(status)+'"')+'>'+
+        '<h2>'+(done?icon('check',17):'')+'<span>'+esc(status)+'</span><span class="pill">'+cards.length+'</span></h2>'+
+        (cards.length?cards.map(a=>
+          '<article class="kanban-card'+(done?' completed':'')+'"'+idAttr(a.id)+(canMoveTask(a)?' draggable="true"':'')+'>'+
+          '<button type="button" class="kanban-card-title" data-action="detail"'+idAttr(a.id)+'><strong>'+esc(a.title)+'</strong>'+
+          (done?completionBadge(a):'')+'</button><small>'+esc(appointmentDateLabel(a))+'</small>'+
+          (a.client?'<small>'+esc(a.client)+'</small>':'')+
+          (canMoveTask(a)?taskStatusControl(a,'Alterar status de '+a.title):'<small>'+esc(person(a.owner))+'</small>')+'</article>').join(''):
+          '<p class="kanban-empty">Nenhuma tarefa</p>')+'</section>';
+    }).join('')+'</div>';
+}
 function workPage(all) {
   const list=all.filter(a=>!a.restricted && a.category!=='meeting' && a.category!=='personal').filter(a=>
     (!filter.client || a.client?.toLowerCase().includes(filter.client.toLowerCase()))&&(!filter.owner||a.owner===filter.owner)&&(!filter.status||a.status===filter.status)&&
@@ -547,7 +587,7 @@ function workPage(all) {
   const select=(n,label,values)=>'<label>'+label+'<select name="'+n+'">'+options([['','Todos'],...values],filter[n]||'')+'</select></label>';
   return '<div class="page-tools"><h2>Todos os atendimentos</h2>'+button('new','Novo agendamento','plus','primary')+'</div>'+
     '<form class="filters" data-form="filter"><label>Cliente<input name="client" value="'+esc(filter.client||'')+'" placeholder="Nome do cliente"></label>'+select('owner','Responsável',people())+
-    select('status','Status',state.statuses)+select('priority','Prioridade',state.priorities)+select('category','Tipo',state.categories.map(c=>[c.id,c.name]))+
+    select('status','Status',taskStatuses())+select('priority','Prioridade',state.priorities)+select('category','Tipo',state.categories.map(c=>[c.id,c.name]))+
     '<label>De<input type="date" name="from" value="'+esc(filter.from||'')+'"></label><label>Até<input type="date" name="to" value="'+esc(filter.to||'')+'"></label>'+
     '<button class="secondary" type="submit">'+icon('filter',17)+'Filtrar</button>'+button('clear-filter','Limpar')+'</form><div class="page-results">'+
     (list.length?['Sem horário','Agendados'].map((title,i)=>{ const group=list.filter(a=>Boolean(a.start)===Boolean(i)); return group.length?'<h3 class="section-label">'+title+'</h3><div class="records">'+group.map(a=>listRow(a,true)).join('')+'</div>':''; }).join(''):blank('headset','Nenhum atendimento encontrado','Ajuste os filtros ou crie um agendamento.'))+'</div>';
@@ -630,17 +670,19 @@ function formAppointment(a = {}, start, { duplicate=false,assignment=false,draft
   const value=saved ? {...saved,...(Object.hasOwn(saved,'end') ? {} : scheduleValues(saved))} :
     isNew ? { ...a,title:duplicate?a.title+' (cópia)':a.title,start:start||suggested()[0],end:'' } : a;
   const recipients=assignment?people(own()):people();
+  const type=value.category||'service';
+  const availableStatuses=statusOptions(type,editing?a.status:'');
   openModal(editing?'Editar compromisso':assignment?'Atribuir atividade':duplicate?'Duplicar compromisso':'Novo agendamento',
     '<form data-form="appointment" class="form-grid" data-id="'+esc(editing?a.id:'')+'" data-version="'+esc(editing?a.version:'')+'" data-assignment="'+assignment+'">'+
     '<div class="full">'+textField('title','Título',value.title,'placeholder="Ex. Atendimento ao cliente" autofocus maxlength="180" required')+'</div>'+
-    selectField('category','Tipo',state.categories.map(c=>[c.id,c.name]),value.category||'service')+
+    selectField('category','Tipo',state.categories.map(c=>[c.id,c.name]),type,'data-change="appointment-category"')+
     textField('client','Cliente ou empresa',value.client,'maxlength="180"')+
     scheduleFields(value.start,value.end)+
     '<div class="full schedule-help">'+button('suggest','Sugerir horário livre','clock','inline')+'<label class="check-label"><input name="unscheduled" type="checkbox" data-change="unscheduled"'+checked(!value.start&&!value.end)+'> Sem horário definido</label></div>'+
     '<div class="full date-only-field" hidden>'+textField('dateOnly','Data (opcional)',value.dateOnly,'type="date" disabled')+'</div>'+
     (editing?'<div class="form-static"><span>Responsável</span><strong>'+esc(person(a.owner))+'</strong></div>':
       selectField('owner','Responsável',recipients,value.owner&&recipients.some(([id])=>id===value.owner)?value.owner:assignment?recipients[0]?.[0]:own(),'required'))+
-    selectField('status','Status',state.statuses,value.status==='Aguardando transferência'&&isNew?'Agendado':value.status||'Agendado')+
+    selectField('status','Status',availableStatuses,availableStatuses.includes(value.status)?value.status:'Agendado')+
     '<details class="full optional"><summary>Informações adicionais</summary><div class="form-grid">'+
     selectField('priority','Prioridade',state.priorities,value.priority||'Normal')+
     textField('reminder','Lembrete (min antes)',value.reminder||0,'type="number" min="0" max="10080"')+
@@ -670,6 +712,7 @@ async function detail(id) {
     '<dl class="detail-grid">'+properties.filter(([,v])=>v).map(([label,v])=>'<div><dt>'+esc(label)+'</dt><dd>'+
       (label==='Status'&&completed(a)?completionBadge(a):esc(v))+'</dd></div>').join('')+'</dl>'+
     (a.description?'<h3>Descrição</h3><p class="preserve">'+esc(a.description)+'</p>':'')+(a.notes?'<h3>Observações internas</h3><p class="preserve">'+esc(a.notes)+'</p>':'')+
+    (!readonly&&canMoveTask(a)?'<label class="task-status-control">Alterar status '+taskStatusControl(a,'Alterar status')+'</label>':'')+
     (!readonly?'<div class="button-row detail-actions">'+button('edit','Editar','edit','primary',idAttr(id))+button('duplicate','Duplicar','copy','secondary',idAttr(id))+
       (!ended(a)?button('transfer','Transferir atendimento','repeat','secondary',idAttr(id))+button('invite','Convidar','users','secondary',idAttr(id))+button('finish','Concluir','check','secondary',idAttr(id)):'')+'</div>':'')+
     (!a.restricted?'<div id="detail-history" data-record="'+esc(id)+'"><p class="subtle">Carregando histórico…</p></div>':''));
@@ -820,6 +863,19 @@ async function mark(a, status) {
   if (status==='Concluído') showCompletion(appointments().find(item=>item.id===a.id)||a,undo);
   else announce('Compromisso cancelado.','ok',undo);
 }
+async function changeTaskStatus(id,status) {
+  const task=appointments().find(a=>a.id===id);
+  if (!canMoveTask(task)) throw new Error('Esta tarefa não está disponível para mover.');
+  if (status===task.status) return;
+  if (status==='Concluído'||status==='Cancelado') await mark(task,status);
+  else {
+    await operation('edit',{id,version:task.version,status},{offline:true,confirmable:true});
+    announce('Status alterado para '+status+'.');
+  }
+  if (page==='kanban') root.querySelector('.kanban-card[data-id="'+CSS.escape(id)+'"]')
+    ?.scrollIntoView({block:'nearest',inline:'nearest',behavior:motionTiming()?'smooth':'instant'});
+  if (modal.open && modal.querySelector('[data-change="task-status"]')?.dataset.id===id) return detail(id);
+}
 function navigate(step) {
   if (view==='Mês' && !(page==='team'&&compare)) date=monthAt(date,step);
   else date=addDay(date,view==='Semana'&&!(page==='team'&&compare)?step*7:step);
@@ -872,6 +928,10 @@ async function action(element,event) {
     case 'pick': case 'open-day': date=new Date(id+'T12:00');mini=monthAt(date);if(act==='open-day')view='Dia';return render('.calendar-content');
     case 'date': return openModal('Ir para data','<form data-form="date" class="form-grid"><div class="full">'+textField('date','Data',civil(date),'type="date" autofocus required')+'</div>'+endForm('Ir para data')+'</form>');
     case 'new': return formAppointment();
+    case 'new-task': return formAppointment({category:'task'},undefined,{draft:false});
+    case 'new-column': return openModal('Nova coluna','<p class="modal-lead">O nome da coluna também será um status de tarefa na Agenda.</p>'+
+      '<form data-form="task-status" class="form-grid"><div class="full">'+textField('name','Nome da coluna','','required autofocus minlength="2" maxlength="48"')+'</div>'+
+      endForm('Criar coluna')+'</form>');
     case 'assign':
       if (!people(own()).length) throw new Error('Cadastre outro colaborador para atribuir uma atividade.');
       return formAppointment({},undefined,{ assignment:true });
@@ -1041,6 +1101,15 @@ async function submit(form) {
   }
   if (type==='filter') { filter=data;render('.page-results');return; }
   if (type==='date') { date=new Date(data.date+'T12:00');mini=monthAt(date);modal.close();render('.calendar-content');return; }
+  if (type==='task-status') {
+    const status=await operation('taskStatus',{name:data.name});
+    modal.close();
+    const column=root.querySelector('[data-kanban-status="'+CSS.escape(status)+'"]');
+    column?.scrollIntoView({block:'nearest',inline:'nearest',behavior:motionTiming()?'smooth':'instant'});
+    enterContent(column);
+    announce('Coluna criada. O status já está disponível na Agenda.');
+    return;
+  }
   if (type==='appointment') {
     const d={ ...data,...scheduleValues(data),id:form.dataset.id||uid(),files:await readFiles(form) };
     if (form.dataset.id) {
@@ -1135,6 +1204,16 @@ document.addEventListener('change',event=>{
   if(el.dataset.change==='presence')void operation('settings',{presence:el.value}).catch(error=>announce(error.message,'error'));
   if(el.dataset.change==='team'){team=el.value;render('.calendar-content');}
   if(el.dataset.change==='compare'){compare=el.checked;render('.calendar-content');}
+  if(el.dataset.change==='appointment-category'){
+    const field=el.form.elements.status;
+    const available=statusOptions(el.value,field.value);
+    field.innerHTML=options(available,available.includes(field.value)?field.value:'Agendado');
+  }
+  if(el.dataset.change==='task-status'){
+    const status=el.value,id=el.dataset.id;
+    el.value=appointments().find(a=>a.id===id)?.status||'Agendado';
+    void changeTaskStatus(id,status).catch(error=>announce(error.message,'error'));
+  }
   if(el.dataset.change==='unscheduled')setUnscheduled(el.form,el.checked);
 });
 document.addEventListener('keydown',event=>{
@@ -1166,6 +1245,13 @@ async function reschedule(a,start,end) {
   } catch(error){announce(error.message,'error');render();}
 }
 document.addEventListener('dragstart',event=>{
+  const task=event.target.closest('.kanban-card[draggable="true"]');
+  if (task) {
+    event.dataTransfer.setData(kanbanDragType,task.dataset.id);
+    event.dataTransfer.effectAllowed='move';
+    requestAnimationFrame(()=>task.classList.add('dragging'));
+    return;
+  }
   const card=event.target.closest('.event-card[draggable]');
   if(!card||event.target.closest('[data-resize]'))return;
   const offset=Number(card.closest('.day-column').dataset.scale);
@@ -1175,11 +1261,35 @@ document.addEventListener('dragstart',event=>{
   requestAnimationFrame(()=>card.classList.add('dragging'));
 });
 document.addEventListener('dragover',event=>{
+  if (event.dataTransfer.types.includes(kanbanDragType)){
+    const target=event.target.closest('[data-kanban-status]');
+    const previous=root.querySelector('.kanban-column.drop-ready');
+    if (previous!==target) previous?.classList.remove('drop-ready');
+    if (target) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect='move';
+      target.classList.add('drop-ready');
+    }
+    return;
+  }
   const column=event.target.closest('.day-column[data-editable="true"]');
   if(column&&document.querySelector('.event-card.dragging')){event.preventDefault();event.dataTransfer.dropEffect='move';}
 });
-document.addEventListener('dragend',()=>document.querySelector('.event-card.dragging')?.classList.remove('dragging'));
+document.addEventListener('dragend',()=>{
+  root.querySelector('.event-card.dragging,.kanban-card.dragging')?.classList.remove('dragging');
+  root.querySelector('.kanban-column.drop-ready')?.classList.remove('drop-ready');
+});
 document.addEventListener('drop',event=>{
+  if (event.dataTransfer.types.includes(kanbanDragType)){
+    const target=event.target.closest('[data-kanban-status]');
+    if (!target) return;
+    event.preventDefault();
+    root.querySelector('.kanban-card.dragging')?.classList.remove('dragging');
+    target.classList.remove('drop-ready');
+    void changeTaskStatus(event.dataTransfer.getData(kanbanDragType),target.dataset.kanbanStatus)
+      .catch(error=>announce(error.message,'error'));
+    return;
+  }
   const column=event.target.closest('.day-column[data-editable="true"]');
   if(!column||!document.querySelector('.event-card.dragging'))return;
   event.preventDefault();

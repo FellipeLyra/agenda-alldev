@@ -34,6 +34,12 @@ Ao agendar, a data e a hora de término são opcionais. Deixe as duas em branco 
 
 Em **Configurações**, ajuste a jornada, os dias úteis, o almoço, a duração padrão, a visualização inicial e o tema. Ative a opção de notificações do sistema e conceda a permissão solicitada pelo navegador. Use o seletor de disponibilidade no rodapé para indicar **Disponível**, **Ocupado** ou **Ausente**.
 
+## Kanban
+
+Abra **Kanban** na barra lateral para ver suas tarefas agrupadas por status. Arraste um cartão para outra coluna ou escolha o novo status no próprio cartão. Na Agenda, abra a tarefa e use **Alterar status**. As duas telas usam o mesmo registro e a mudança aparece no histórico.
+
+Clique em **Nova coluna** e informe um nome. A coluna cria um status para tarefas, que fica disponível no formulário da Agenda e no quadro dos demais colaboradores.
+
 ## Quando o servidor fica offline
 
 O rodapé mostra o estado da conexão. As alterações pessoais permitidas ficam salvas neste navegador e serão enviadas quando a rede voltar. Clique no indicador de conexão para ver a fila. Se houver conflito, confira o valor local e a versão do servidor antes de **Aplicar alteração revisada** ou **Descartar**. Preserve o perfil do navegador até concluir a sincronização.

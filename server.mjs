@@ -182,7 +182,8 @@ function details(input, previous = {}) {
   const status = input.status ?? previous.status ?? 'Agendado';
   const priority = input.priority ?? previous.priority ?? 'Normal';
   const dateOnly = input.dateOnly ?? previous.dateOnly ?? '';
-  required(statuses.includes(status) && priorities.includes(priority), 'Status ou prioridade inválidos.');
+  const allowedStatuses=category==='task'?taskStatuses():statuses;
+  required(allowedStatuses.includes(status) && priorities.includes(priority), 'Status ou prioridade inválidos.');
   required(typeof dateOnly==='string' && (!dateOnly || isCivilMinute(dateOnly+'T00:00')),'Informe uma data válida.');
   return { title, category, status, priority, client:clean(input.client ?? previous.client, 180),
     description:clean(input.description ?? previous.description), notes:clean(input.notes ?? previous.notes),
@@ -380,10 +381,20 @@ function state(u) {
     appointments, requests:query('SELECT * FROM activity_requests WHERE sender=? OR recipient=? ORDER BY rowid DESC',u.id,u.id).map(requestRecord),
     notifications:query('SELECT id,at,message,seen FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 100',u.id),
     history:query('SELECT * FROM activity_logs ORDER BY id DESC LIMIT 2000').filter(l => { const a = appointments.find(x => x.id === l.appointment); return a && !a.restricted; }).slice(0,300),
-    statuses, priorities };
+    statuses, taskStatuses:taskStatuses(), priorities };
 }
 const sys = (key) => one('SELECT value FROM system_settings WHERE key=?',key)?.value;
 const setSys = (key,value) => run('INSERT INTO system_settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,value);
+const customTaskStatuses = () => parse(sys('taskStatuses') || '[]');
+const taskStatuses = () => [...statuses.slice(0,-2), ...customTaskStatuses(), ...statuses.slice(-2)];
+const statusKey = name => name.normalize('NFKD').replace(/\p{Mark}/gu,'').toLocaleLowerCase('pt-BR');
+function addTaskStatus(input) {
+  const name=typeof input==='string'?input.normalize('NFKC').trim().replace(/\s+/g,' '):'';
+  required(name.length>=2&&name.length<=48,'Informe um nome de coluna com 2 a 48 caracteres.');
+  if (taskStatuses().some(status=>statusKey(status)===statusKey(name))) fail(409,'Já existe um status com esse nome.');
+  setSys('taskStatuses',json([...customTaskStatuses(),name]));
+  return name;
+}
 function act(u,op) {
   const d = op.data || {};
   switch (op.type) {
@@ -400,6 +411,7 @@ function act(u,op) {
       });
     }
     case 'edit': return change(u,d);
+    case 'taskStatus': return addTaskStatus(d.name);
     case 'send': return send(u,d);
     case 'reply': return reply(u,d);
     case 'requestNote': return requestNote(u,d);
