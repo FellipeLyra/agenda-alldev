@@ -272,12 +272,14 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .page-tools,.settings-title {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:13px}
 .page-tools h2,.settings-card h2 {font-size:1.06rem}
 .kanban-board {
-  display:grid;grid-auto-flow:column;grid-auto-columns:min(272px,82vw);gap:12px;align-items:stretch;
-  min-height:420px;overflow-x:auto;padding:2px 2px 12px;scroll-snap-type:x proximity;
+  --kanban-column-min:176px;
+  display:flex;flex-wrap:wrap;gap:12px;align-items:stretch;
+  min-height:420px;padding:2px 2px 12px;
 }
 .kanban-column {
-  display:flex;flex-direction:column;gap:9px;min-width:0;padding:10px;border:1px solid var(--line);
-  border-radius:12px;background:var(--soft);scroll-snap-align:start;
+  display:flex;flex-direction:column;flex:1 1 var(--kanban-column-min);gap:9px;
+  min-width:min(100%,var(--kanban-column-min));min-height:148px;
+  padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--soft);
   transition:border-color var(--motion-feedback) var(--motion-ease),background-color var(--motion-feedback) var(--motion-ease);
 }
 .kanban-column>h2 {display:flex;gap:7px;align-items:center;min-height:30px;padding:0 2px;font-size:.91rem;overflow-wrap:anywhere}

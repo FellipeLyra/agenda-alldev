@@ -504,11 +504,9 @@ function render(animateSelector,timing) {
   const all=appointments();
   const agenda=['agenda','team'].includes(page);
   const panel=page==='agenda'&&!hideSide;
-  const boardScroll=root.querySelector('.kanban-board')?.scrollLeft;
   root.innerHTML='<div class="app-shell'+(sidebarIsCompact()?' sidebar-compact':'')+'">'+navigation()+'<div class="sidebar-scrim" aria-hidden="true" data-action="mobile"></div><main class="app-main">'+header()+
     (agenda?'<div class="workspace '+(panel?'with-panel':'')+'">'+agendaMain(all)+(panel?rightPanel(all):'')+'</div>':
       '<section class="page-surface">'+(page==='inbox'?inboxPage():page==='kanban'?kanbanPage(all):page==='work'?workPage(all):page==='history'?historyPage(all):settingsPage())+'</section>')+'</main></div>';
-  if (page==='kanban' && boardScroll) root.querySelector('.kanban-board').scrollLeft=boardScroll;
   renderConnection(); tick();
   if (animateSelector) enterContent(root.querySelector(animateSelector),timing);
 }
