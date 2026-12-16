@@ -307,6 +307,7 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .kanban-column>h2 {display:flex;gap:7px;align-items:center;min-height:30px;padding:0 2px;font-size:.91rem;overflow-wrap:anywhere}
 .kanban-column>h2 .pill {margin-inline-start:auto;background:var(--surface);font-variant-numeric:tabular-nums}
 .kanban-column.completed>h2 svg {color:var(--success)}
+.kanban-clear {align-self:flex-start;min-height:30px;padding:4px 9px;font-size:.75rem}
 .kanban-column.drop-ready {border-color:var(--blue);background:color-mix(in srgb,var(--blue) 8%,var(--surface))}
 .kanban-empty {border:1px dashed var(--line);border-radius:9px;padding:12px;text-align:center;color:var(--muted);font-size:.82rem}
 .kanban-card {

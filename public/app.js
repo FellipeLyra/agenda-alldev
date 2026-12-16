@@ -659,7 +659,9 @@ function statusControl(a,label) {
 }
 function kanbanPage(all) {
   const groups=new Map();
+  const archived=new Set(state.kanbanArchived||[]);
   for (const appointment of taskSet(own(),all)) {
+    if (completed(appointment)&&archived.has(appointment.id)) continue;
     if (!groups.has(appointment.status)) groups.set(appointment.status,[]);
     groups.get(appointment.status).push(appointment);
   }
@@ -672,6 +674,7 @@ function kanbanPage(all) {
       const done=status==='Concluído';
       return '<section class="kanban-column'+(done?' completed':'')+'"'+(status==='Aguardando transferência'?'':' data-kanban-status="'+esc(status)+'"')+'>'+
         '<h2>'+(done?icon('check',17):'')+'<span>'+esc(status)+'</span><span class="pill">'+cards.length+'</span></h2>'+
+        (done?button('archive-completed-kanban','Limpar tudo','','secondary kanban-clear',!cards.length||net==='Offline'?'disabled':''):'')+
         (cards.length?cards.map(a=>{
           const c=category(a.category), movable=canChangeStatus(a);
           return '<article class="kanban-card" style="--category-color:'+esc(c.color)+'"'+idAttr(a.id)+(movable?' draggable="true"':'')+'>'+
@@ -1172,6 +1175,17 @@ async function action(element,event) {
     case 'new-column': return openModal('Nova coluna','<p class="modal-lead">O nome da coluna também será um status de agendamento na Agenda.</p>'+
       '<form data-form="appointment-status" class="form-grid"><div class="full">'+textField('name','Nome da coluna','','required autofocus minlength="2" maxlength="48"')+'</div>'+
       endForm('Criar coluna')+'</form>');
+    case 'archive-completed-kanban': {
+      element.disabled=true;
+      try {
+        const count=await operation('archiveCompletedKanban',{});
+        announce(count===1?'1 cartão retirado do seu Kanban.':count>0?count+' cartões retirados do seu Kanban.':'A coluna Concluído já está vazia.');
+      } catch(error) {
+        element.disabled=false;
+        throw error;
+      }
+      return;
+    }
     case 'assign':
       if (!people(own()).length) throw new Error('Cadastre outro colaborador para atribuir uma atividade.');
       return formAppointment({},undefined,{ assignment:true });

@@ -252,6 +252,22 @@ if (one('PRAGMA user_version').user_version===5) transaction(()=>{
   }
   db.exec('PRAGMA user_version=6');
 });
+if (one('PRAGMA user_version').user_version===6) transaction(()=>{
+  db.exec(`CREATE TABLE kanban_archives (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    appointment_id TEXT NOT NULL REFERENCES appointments(id) ON DELETE CASCADE,
+    PRIMARY KEY(user_id,appointment_id)
+  );
+  CREATE INDEX kanban_archives_appointment ON kanban_archives(appointment_id);
+  PRAGMA user_version=7`);
+});
+function archiveCompletedKanban(userId) {
+  return run(`INSERT OR IGNORE INTO kanban_archives(user_id,appointment_id)
+    SELECT ?,a.id FROM appointments a WHERE json_extract(a.data,'$.status')='Concluído'
+    AND (a.owner=? OR EXISTS (
+      SELECT 1 FROM appointment_participants p WHERE p.appointment=a.id AND p.user_id=?
+    ))`,userId,userId,userId).changes;
+}
 function saveCustomer(d) {
   const name=clean(d.name,180), key=companyKey(name);
   required(key,'Informe o nome do cliente ou empresa.');
@@ -504,6 +520,7 @@ function change(u,d) {
     if (!pending) required(data.status !== 'Aguardando transferência' || a.status === data.status,'Use a ação Transferir atendimento.');
   }
   persist(a.id,u.id,time,data,a.version+1);
+  if (a.status==='Concluído'&&data.status!=='Concluído') run('DELETE FROM kanban_archives WHERE appointment_id=?',a.id);
   if (data.client!==a.client||data.anydesk!==a.anydesk||data.anydeskName!==a.anydeskName) registerActivityCustomer(data);
   attachments(a.id,d.files);
   const changes = [];
@@ -561,6 +578,7 @@ function state(u) {
     accountRequests:u.role==='admin'?query('SELECT id,username,name,requested_at FROM account_requests ORDER BY requested_at'):[],
     categories:query('SELECT * FROM categories ORDER BY rowid').map(row => ({ id:row.id,...parse(row.data) })),
     appointments, requests,
+    kanbanArchived:query('SELECT appointment_id AS id FROM kanban_archives WHERE user_id=?',u.id).map(row=>row.id),
     customers:query('SELECT * FROM customers ORDER BY name COLLATE NOCASE').map(customer=>({
       ...customer,keys:query('SELECT company_key FROM customer_names WHERE customer_id=?',customer.id).map(row=>row.company_key),
     })),
@@ -603,6 +621,7 @@ function act(u,op) {
       });
     }
     case 'edit': return change(u,d);
+    case 'archiveCompletedKanban': return archiveCompletedKanban(u.id);
     case 'customer': return saveCustomer(d);
     case 'taskStatus':
     case 'appointmentStatus': return addAppointmentStatus(d.name);

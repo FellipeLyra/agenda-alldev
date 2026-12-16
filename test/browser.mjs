@@ -284,6 +284,22 @@ try{
     console.log('✓ Cada coluna usa o almoço e a saída de sábado do próprio colaborador');
   } finally { await coworker.close(); }
 
+  const archivedCard=(await make('create',{title:'Cartão concluído para limpar',category:'task',status:'Concluído',dateOnly:'2030-01-08'})).body.result;
+  await make('create',{title:'Cartão ainda aberto',category:'task'});
+  await click('[data-action="nav"][data-id="kanban"]');
+  const completedColumn=page.locator('[data-kanban-status="Concluído"]');
+  await completedColumn.getByText('Cartão concluído para limpar',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Limpar tudo',exact:true}).count(),1);
+  await completedColumn.getByRole('button',{name:'Limpar tudo',exact:true}).click();
+  await completedColumn.getByText('Nenhum agendamento',{exact:true}).waitFor();
+  await page.locator('[data-kanban-status="Agendado"]').getByText('Cartão ainda aberto',{exact:true}).waitFor();
+  await page.reload();
+  await click('[data-action="nav"][data-id="kanban"]');
+  await completedColumn.getByText('Nenhum agendamento',{exact:true}).waitFor();
+  assert.equal((await call('state',undefined,auth.cookie)).body.appointments.find(a=>a.id===archivedCard).status,'Concluído');
+  await click('[data-action="nav"][data-id="agenda"]');
+  console.log('✓ Limpar tudo atua apenas na coluna Concluído e preserva os registros');
+
   await until(()=>evaluate('Boolean(navigator.serviceWorker.controller)'),'Service worker não assumiu o controle.');
   const port=new URL(origin).port;
   await stop(server);

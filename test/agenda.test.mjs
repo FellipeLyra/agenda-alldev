@@ -351,6 +351,27 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     assert.ok((await joao.ok('state')).notifications.some(n=>n.message.includes('Compromisso atualizado')));
   });
 
+  await t.test('limpar concluídos arquiva cartões apenas no Kanban de quem clicou',async()=>{
+    const shared=await fellipe.action('create',{title:'Reunião compartilhada',category:'meeting',start:'2030-05-08T09:00'});
+    const invitation=await fellipe.action('send',{kind:'Convite',appointment:shared,version:1,recipient:member.id});
+    await joao.action('reply',{id:invitation,answer:'accept'});
+    await fellipe.action('edit',{id:shared,version:1,status:'Concluído'});
+    const stillOpen=await fellipe.action('create',{title:'Atividade em aberto',category:'task'});
+    const unrelated=await joao.action('create',{title:'Conclusão do colega',category:'task',status:'Concluído'});
+    assert.ok(await fellipe.action('archiveCompletedKanban',{})>=1);
+    assert.equal(await fellipe.action('archiveCompletedKanban',{}),0);
+    const board=await fellipe.ok('state');
+    assert.ok(board.kanbanArchived.includes(shared));
+    assert.ok(!board.kanbanArchived.includes(stillOpen));
+    assert.ok(!board.kanbanArchived.includes(unrelated));
+    assert.equal(appointment(board,shared).status,'Concluído');
+    assert.ok((await fellipe.ok('appointment/'+shared)).logs.length>0);
+    assert.ok(!(await joao.ok('state')).kanbanArchived.includes(shared));
+    await fellipe.action('edit',{id:shared,version:2,status:'Agendado'});
+    await fellipe.action('edit',{id:shared,version:3,status:'Concluído'});
+    assert.ok(!(await fellipe.ok('state')).kanbanArchived.includes(shared));
+  });
+
   await t.test('gravação idempotente, concorrência e recorrência atômica',async()=>{
     const op=getId();
     prepared=shape('Operação vinda do cache','13:00','13:30');
