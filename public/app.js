@@ -558,10 +558,27 @@ function rightPanel(all) {
     }).join('')+'</div></section>'+
     '<section class="side-card">'+cardTitle('clock','Próximo compromisso')+
     (next?'<button class="side-item" data-action="detail"'+idAttr(next.id)+'><span class="side-symbol" style="--event:'+category(next.category).color+'">'+icon(category(next.category).icon,21)+'</span><span><strong>'+esc(next.title)+'</strong><small>'+esc(dateLabel(next.start))+'</small></span>'+icon('right',17)+'</button>':'<p class="card-empty">Nenhum compromisso futuro.</p>')+'</section>'+
+    teamNoticeCard()+
     '<section class="side-card summary">'+cardTitle('chart','Resumo do dia')+
     [['headset','#0066ff','Atendimentos',today.filter(a=>['service','support','return'].includes(a.category)).length],['users','#7547ea','Reuniões',today.filter(a=>a.category==='meeting').length],['check','#284d9b','Tarefas',today.filter(a=>a.category==='task').length],['clock','#059669','Tempo disponível',freeMinutes(personal,date)]].map(([i,color,label,value])=>'<div class="stat" style="--event:'+color+'">'+icon(i,18)+'<span>'+label+'</span><b>'+esc(value)+'</b></div>').join('')+'</section>'+
     '<section class="side-card">'+cardTitle('inbox','Pendências recebidas',pending.length?'<span class="alert-count">'+pending.length+'</span>':'')+
     (pending.length?'<button class="side-item pending" data-action="request-detail"'+idAttr(pending[0].id)+'><span class="side-symbol">'+icon('repeat',20)+'</span><span><strong>'+esc(pending[0].title)+'</strong><small>'+esc(pending[0].kind+' de '+person(pending[0].sender))+'</small></span>'+icon('right',17)+'</button>':'<p class="card-empty">Caixa de entrada em dia.</p>')+'</section></aside>';
+}
+function teamNoticeCard() {
+  const notices=state.teamNotices||[];
+  return '<section class="side-card team-notices" aria-labelledby="team-notices-title"><div class="team-notice-heading">'+
+    '<h2 id="team-notices-title">'+icon('book',19)+'Recados</h2>'+
+    button('new-team-notice','Novo recado','plus','secondary',net==='Offline'?'disabled':'')+'</div>'+
+    (notices.length?'<ul class="team-notice-list">'+notices.slice(0,3).map(notice=>'<li><button type="button" data-action="team-notice"'+idAttr(notice.id)+
+      '><span class="team-notice-preview">'+esc(notice.body)+'</span>'+teamNoticeByline(notice)+'</button></li>').join('')+'</ul>':'<p class="card-empty">Nenhum recado publicado.</p>')+
+    (notices.length>3?button('team-notices','Ver todos','right','inline team-notice-more',net==='Offline'?'disabled':''):'')+'</section>';
+}
+function teamNoticeByline(notice) {
+  return '<small class="team-notice-byline">'+esc(person(notice.author))+' <span aria-hidden="true">·</span> <time datetime="'+esc(notice.published_at)+'">'+
+    esc(dateLabel(notice.published_at))+'</time></small>';
+}
+function teamNoticeContent(notice) {
+  return '<article class="team-notice-full">'+teamNoticeByline(notice)+'<p class="preserve">'+esc(notice.body)+'</p></article>';
 }
 function tick() {
   const now=new Date(), day=civil(now);
@@ -1355,6 +1372,19 @@ async function action(element,event) {
     case 'request-detail': return requestDetail(request);
     case 'request-note': return openModal('Adicionar observação','<form class="form-grid" data-form="requestNote" data-id="'+esc(id)+
       '"><label class="full">Observação<textarea name="note" rows="3" maxlength="4000" autofocus></textarea></label>'+filesField+endForm('Salvar observação')+'</form>');
+    case 'new-team-notice':
+      return openModal('Novo recado','<p class="modal-lead">O recado fica visível para toda a equipe.</p>'+
+        '<form class="form-grid" data-form="team-notice"><label class="full">Recado<textarea name="message" rows="5" maxlength="2000" required autofocus></textarea></label>'+
+        endForm('Publicar recado')+'</form>');
+    case 'team-notice': {
+      const notice=(state.teamNotices||[]).find(item=>String(item.id)===id);
+      if (notice) openModal('Recado',teamNoticeContent(notice));
+      return;
+    }
+    case 'team-notices': {
+      const notices=await api('team-notices');
+      return openModal('Recados',notices.map(teamNoticeContent).join(''));
+    }
     case 'remove-file': {
       const input=element.form.elements.files;
       return setFiles(input,[...input.files].filter((_,index)=>index!==Number(id)));
@@ -1594,6 +1624,9 @@ async function submit(form) {
   } else if (type==='requestNote') {
     await operation('requestNote',{id:form.dataset.id,note:data.note,files:await readFiles(form)});
     announce('Observação salva.');
+  } else if (type==='team-notice') {
+    await operation('publishTeamNotice',{message:data.message});
+    announce('Recado publicado para a equipe.');
   } else if (type==='settings') {
     if(data.native==='on') {
       if (!window.Notification || await Notification.requestPermission()!=='granted') throw new Error('Permita notificações nas configurações do navegador ou desmarque a opção.');

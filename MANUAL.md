@@ -14,6 +14,7 @@ Entre com sua conta de colaborador. Se ainda precisar de acesso, clique em **Cri
 - Em **Observações, anexos e outros detalhes**, escreva observações, selecione arquivos ou cole imagens no campo de texto com **Ctrl+V**. É possível criar até 24 ocorrências diárias, semanais ou quinzenais. Os horários são avaliados juntos antes de gravar as ocorrências.
 - Clique em um compromisso para ver dados, anexos e histórico. As imagens aparecem diretamente nas **Observações internas** e podem ser abertas em tamanho maior com um clique. Use o menu de ações para editar, reagendar, transferir, convidar, concluir ou cancelar.
 - Use **Ctrl+K** para buscar seus compromissos por título, cliente ou descrição.
+- Em **Recados**, logo abaixo de **Próximo compromisso**, clique em **Novo recado** para compartilhar uma informação com a equipe. Todos os colaboradores podem ler e publicar. Os recados ficam no painel e não ocupam horários na Agenda.
 
 ## Clientes
 

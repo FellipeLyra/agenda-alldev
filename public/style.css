@@ -252,6 +252,16 @@ kbd {font:600 .69rem/1.2 inherit;white-space:nowrap;padding:3px 5px;background:v
 .side-card {background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:var(--shadow)}
 .side-card h2 {display:flex;align-items:center;gap:8px;font-size:.98rem;letter-spacing:-.015em;min-height:23px}
 .side-card h2>svg {color:var(--blue)}
+.team-notice-heading {display:flex;align-items:center;justify-content:space-between;gap:6px}
+.team-notice-heading .secondary {min-height:30px;padding:4px 7px;font-size:.74rem;white-space:nowrap}
+.team-notice-list {list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.team-notice-list button {display:grid;gap:3px;width:100%;min-width:0;padding:8px;border:1px solid transparent;border-radius:8px;background:var(--soft);text-align:left}
+.team-notice-list button:hover {border-color:var(--line)}
+.team-notice-preview {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;white-space:pre-line;font-size:.83rem}
+.team-notice-byline {font-size:.72rem;color:var(--muted);overflow-wrap:anywhere}
+.team-notice-more {margin-top:8px;font-size:.78rem}
+.team-notice-full {display:grid;gap:6px}
+.team-notice-full + .team-notice-full {margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .mini-head {display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;gap:2px}
 .mini-head strong {font-weight:750;font-size:.91rem}
 .mini-head .icon-btn {border:0;background:transparent;box-shadow:none;width:30px;min-height:31px}

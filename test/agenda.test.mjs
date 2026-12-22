@@ -65,6 +65,20 @@ test('agenda local com duas sessões e persistência', { timeout:60000 },async t
     assert.equal((await joao.call('shutdown',{})).status,403);
   });
 
+  await t.test('recados são compartilhados sem criar compromissos',async()=>{
+    assert.equal((await client(server.origin).call('team-notices')).status,401);
+    assert.equal((await joao.operation('publishTeamNotice',{message:'   '})).status,400);
+    const key=getId();
+    const input={message:'Materiais na recepção.\nRetirar com a equipe.'};
+    const id=await joao.action('publishTeamNotice',input,key);
+    assert.equal(await joao.action('publishTeamNotice',input,key),id);
+    const shared=await fellipe.ok('state');
+    assert.ok(!shared.appointments.some(item=>item.title===input.message));
+    assert.equal(shared.teamNotices[0].body,input.message);
+    assert.equal(shared.teamNotices[0].author,member.id);
+    assert.equal((await fellipe.ok('team-notices')).filter(item=>item.id===id).length,1);
+  });
+
   await t.test('criação de conta com aprovação e confirmação de senha',async()=>{
     const guest=client(server.origin);
     const request={name:'Marta Teste',username:'marta',password:pass,confirmPassword:pass,role:'admin'};

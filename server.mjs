@@ -262,6 +262,19 @@ if (one('PRAGMA user_version').user_version===6) transaction(()=>{
   CREATE INDEX kanban_archives_appointment ON kanban_archives(appointment_id);
   PRAGMA user_version=7`);
 });
+if (one('PRAGMA user_version').user_version===7) transaction(()=>{
+  db.exec(`CREATE TABLE team_notices (
+    id INTEGER PRIMARY KEY,
+    author TEXT NOT NULL REFERENCES users(id),
+    published_at TEXT NOT NULL,
+    body TEXT NOT NULL
+  ); PRAGMA user_version=8`);
+});
+function publishTeamNotice(u,d) {
+  const message=clean(d.message,2001);
+  required(message&&message.length<=2000,'Escreva um recado de até 2.000 caracteres.');
+  return run('INSERT INTO team_notices(author,published_at,body) VALUES (?,?,?)',u.id,now(),message).lastInsertRowid;
+}
 function archiveCompletedKanban(userId) {
   return run(`INSERT OR IGNORE INTO kanban_archives(user_id,appointment_id)
     SELECT ?,a.id FROM appointments a WHERE json_extract(a.data,'$.status')='Concluído'
@@ -579,6 +592,7 @@ function state(u) {
     accountRequests:u.role==='admin'?query('SELECT id,username,name,requested_at FROM account_requests ORDER BY requested_at'):[],
     categories:query('SELECT * FROM categories ORDER BY rowid').map(row => ({ id:row.id,...parse(row.data) })),
     appointments, requests,
+    teamNotices:query('SELECT * FROM team_notices ORDER BY id DESC LIMIT 4'),
     kanbanArchived:query('SELECT appointment_id AS id FROM kanban_archives WHERE user_id=?',u.id).map(row=>row.id),
     customers:query('SELECT * FROM customers ORDER BY name COLLATE NOCASE').map(customer=>({
       ...customer,keys:query('SELECT company_key FROM customer_names WHERE customer_id=?',customer.id).map(row=>row.company_key),
@@ -622,6 +636,7 @@ function act(u,op) {
       });
     }
     case 'edit': return change(u,d);
+    case 'publishTeamNotice': return publishTeamNotice(u,d);
     case 'archiveCompletedKanban': return archiveCompletedKanban(u.id);
     case 'customer': return saveCustomer(d);
     case 'taskStatus':
@@ -799,6 +814,9 @@ const serve = async(req,res) => {
     if (path === '/api/state' && req.method === 'GET') {
       const localAdmin=u.role==='admin' && loopback(ip);
       return out(res,{ ...state(u),canShutdown:localAdmin,connectionCode:localAdmin?connectionCode:undefined });
+    }
+    if (path === '/api/team-notices' && req.method === 'GET') {
+      return out(res,query('SELECT * FROM team_notices ORDER BY id DESC'));
     }
     if (path === '/api/shutdown' && req.method === 'POST') {
       admin(u);

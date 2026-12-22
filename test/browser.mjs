@@ -101,6 +101,17 @@ try{
     await guest.getByRole('button',{name:'Entrar',exact:true}).click();
     await guest.getByRole('button',{name:'Novo agendamento'}).waitFor();
     console.log('✓ Solicitação, aprovação, usuário cadastrado e confirmação de senha');
+    await click('[data-action="nav"][data-id="agenda"]');
+    await page.getByRole('button',{name:'Novo recado',exact:true}).click();
+    const note='Retirar os materiais com a equipe.';
+    await page.getByRole('textbox',{name:'Recado',exact:true}).fill(note);
+    await page.getByRole('button',{name:'Publicar recado',exact:true}).click();
+    const notices=guest.getByRole('region',{name:'Recados'});
+    await notices.getByRole('button',{name:new RegExp(note)}).click();
+    await guest.getByRole('dialog').getByText(note,{exact:true}).waitFor();
+    assert.equal(await notices.evaluate(panel=>panel.previousElementSibling.querySelector('h2').textContent),'Próximo compromisso');
+    assert.equal(await guest.locator('.calendar-content').getByText(note,{exact:true}).count(),0);
+    console.log('✓ Recados aparecem em tempo real abaixo de Próximo compromisso');
   } finally { await guest.close(); }
   await click('[data-action="nav"][data-id="agenda"]');
 

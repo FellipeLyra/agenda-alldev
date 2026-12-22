@@ -31,13 +31,14 @@ try {
   checked=new DatabaseSync(source,{ readOnly:true });
   const version=checked.prepare('PRAGMA user_version').get().user_version;
   if (checked.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok' ||
-      ![1,2,3,4,5,6,7].includes(version) ||
+      ![1,2,3,4,5,6,7,8].includes(version) ||
       (version>=2 && !checked.prepare("SELECT 1 FROM sqlite_schema WHERE name='account_requests'").get()) ||
       (version>=3 && !checked.prepare("SELECT 1 FROM sqlite_schema WHERE name='request_attachments'").get()) ||
       (version>=4 && checked.prepare("SELECT count(*) AS total FROM sqlite_schema WHERE type='table' AND name IN ('customers','customer_names',?)")
         .get(version===4?'company_access':'company_codes').total!==3) ||
       (version>=6 && !checked.prepare('PRAGMA table_info(company_codes)').all().some(column=>column.name==='name')) ||
       (version>=7 && !checked.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='kanban_archives'").get()) ||
+      (version>=8 && !checked.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='team_notices'").get()) ||
       !checked.prepare("SELECT 1 FROM sqlite_schema WHERE name='appointments'").get() ||
       !checked.prepare("SELECT 1 FROM sqlite_schema WHERE name='attachments'").get() ||
       checked.prepare('PRAGMA foreign_key_check').get()) throw new Error('O arquivo não é um backup íntegro desta versão da Agenda Alldev.');
